@@ -535,6 +535,8 @@ variables:
   #     (degrees).
   #   stop_within: seconds after the latest report an idle still counts as
   #     the warm-up reaching the stop point, rather than a later top-up.
+  #   headroom_margin: with only two reports, the least headroom above the
+  #     end's rise, in degrees.
   learning:
     memory: 0.8
     min_rise: 0.4
@@ -549,6 +551,7 @@ variables:
     min_headroom: 0.3
     max_headroom: 8
     stop_within: 1800
+    headroom_margin: 0.5
   # Nobody is home: the home zone is empty, and no area is occupied or has
   # been for the empty delay. The zone is checked first, so the areas are only
   # looked at when it is empty. Area sensors are occupancy sensors in any
@@ -1340,7 +1343,8 @@ actions:
   # temperature then and the target. Each report of its temperature above
   # that start reading (Room warming) is recorded too: the first one, and the
   # latest new high, each as [time, value], the time being when the climate
-  # entity was last updated, so a reading that falls or wobbles back is left
+  # entity was last updated (kept in m as seconds after the start, to save
+  # room in the helper), so a reading that falls or wobbles back is left
   # out and the latest report below is the highest so far. Each report is an
   # exact pair, the reading when it was sent.
   # The measurement ends at the first report at or above the target: the
@@ -1370,13 +1374,15 @@ actions:
   #   Otherwise it stopped for another reason (such as an open window), and
   #   the measurement is dropped.
   # It runs before a run defers, so a deferred run still counts. The first
-  # report, the first at or past halfway to the target (the middle report,
-  # kept last in m) and the end are fitted to the warm-up curve: minutes =
+  # report, a middle report (kept last in m: the first report after the first
+  # one at or past halfway to the target) and the end are fitted to the warm-up curve: minutes =
   # dead time + response x ln(headroom / (headroom - rise)), rises measured
   # from the start reading. With all three, the headroom is the one that fits
   # best (in 0.05 steps above the end's rise), solving the other two. With no
-  # distinct middle report, the learned headroom is kept and the other two
-  # solved from the first report and the end. All three are added to learn.v
+  # distinct middle report, two points cannot show how the room levels off,
+  # so the learned headroom is kept, but at least learning.headroom_margin
+  # above the end's rise, and the other two solved from the first report and
+  # the end. All three are added to learn.v
   # ([weight, dead time, response, headroom]), running averages with each
   # earlier morning counting less (learning.memory), kept within their limits.
   # It is dropped if the room rose less than learning.min_rise in all or
@@ -1391,16 +1397,19 @@ actions:
   # heat_within after the start (it judged the room warm enough; the Warm-up
   # not started trigger makes a run then), or its heating began more than
   # heat_within after the start (it started late, or stopped and started
-  # again unseen). Times are in whole seconds, like m's start.
+  # again unseen). Times are in whole seconds, like m's start. A measurement
+  # that is not 3 or 9 numbers long (left by an older version) is dropped.
   - alias: Learn the warm-up time
     if:
       - condition: template
-        value_template: "{{ (state.learn | default({})).m | default([]) | count in [3, 9] }}"
+        value_template: "{{ (state.learn | default({})).m is defined }}"
     then:
       - variables:
           state: >-
             {% set l = state.learn %}
-            {% set m = l.m %}
+            {% set valid = l.m is list and l.m | count in [3, 9] %}
+            {% set m = l.m if valid else [0, 0, 0] %}
+            {% set m = m[:3] + [m[0] + m[3], m[4], m[0] + m[5], m[6], m[0] + m[7], m[8]] if m | count == 9 else m %}
             {% set c = learning %}
             {% set a = l.v | default([]) %}
             {% set a = a if a | count == 4 else [0, 0, 0, 0] %}
@@ -1456,7 +1465,7 @@ actions:
             {% elif m | count == 9 and (reached or raised or dropped) and not stopped %}
               {% set te, ve = m[5], m[6] %}
             {% endif %}
-            {% if te is not none %}
+            {% if te is not none and valid %}
               {% if ve - m[1] >= c.min_rise - 0.01 and ve - m[4] >= c.min_span - 0.01 and te > m[3]
                     and elapsed <= c.max_minutes
                     and (not warmed or reached or now().timestamp() - since <= c.read_within) %}
@@ -1496,7 +1505,7 @@ actions:
                   {% endfor %}
                 {% endif %}
                 {% if fit.sse is none %}
-                  {% set hh = [a[3] if a[0] > 0 else start_headroom, ph[1] + 0.05] | max %}
+                  {% set hh = [a[3] if a[0] > 0 else start_headroom, ph[1] + c.headroom_margin] | max %}
                   {% set x1 = log(hh / (hh - p1[1])) %}
                   {% set x2 = log(hh / (hh - ph[1])) %}
                   {% set fit.tau = (ph[0] - p1[0]) / (x2 - x1) %}
@@ -1513,10 +1522,10 @@ actions:
               {% else %}
                 {% set out = kept %}
               {% endif %}
-            {% elif warmed or stopped %}
+            {% elif warmed or stopped or not valid %}
               {% set out = kept %}
             {% else %}
-              {% set out = dict(l, m=m) %}
+              {% set out = dict(l, m=m[:3] + [m[3] - m[0], m[4], m[5] - m[0], m[6], m[7] - m[0], m[8]] if m | count == 9 else m) %}
             {% endif %}
             {{ dict(state, learn=out) }}
   # While the schedule is being edited its selects cannot be trusted, and a

@@ -1,5 +1,6 @@
 """Learning the warm-up time: when a measurement starts, how it ends, and what
 is learned. Each test runs a morning in the simulator and checks the result."""
+import json
 from math import log
 
 from sim import World, T, house
@@ -150,8 +151,26 @@ def test_the_first_morning_uses_the_starting_values_and_the_second_its_own():
 
 
 def test_the_helper_stays_within_255_characters():
+    # Mid warm-up from a cold room, with a morning plan, its day noted and
+    # all three reports: with furthest points for two people away added, it
+    # still fits, so the measurement is not dropped to make room.
     w = morning(room=17.0, until=T(6, 30))
-    assert len(w.states['input_text.state'].state) <= 255
+    h = w.helper()
+    assert len(h['l'].get('m', [])) == 9 and 'd' in h and h.get('r'), h
+    h['g'] = [9999, 9999]
+    assert len(json.dumps(h, separators=(',', ':'))) <= 255, (len(json.dumps(h, separators=(',', ':'))), h)
+
+
+def test_a_measurement_left_by_an_older_version_is_dropped():
+    # A measurement in an older form (7 numbers) is dropped rather than left
+    # to block learning, keeping what was learned.
+    w = house(room=19.0, learned=LEARNED)
+    h = w.helper()
+    ts = int(w.now.timestamp())
+    h['l']['m'] = [ts, 19.0, 21.0, ts + 600, 19.3, ts + 1200, 20.1]
+    w.set('input_text.state', json.dumps(h, separators=(',', ':')))
+    w.run('catch-up')
+    assert w.measuring() is None and w.learned() == LEARNED, w.helper()
 
 
 def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():

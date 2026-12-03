@@ -783,7 +783,7 @@ class World:
         """Write the State helper as the blueprint stores it. learned: [weight,
         dead time, response, headroom]. measuring: (start, room, target) and
         optionally the first, highest and middle reports as (time, value),
-        times as datetimes."""
+        times as datetimes (the reports' stored as seconds after the start)."""
         lv = {}
         if learned:
             lv['v'] = list(learned)
@@ -794,7 +794,7 @@ class World:
                 # First, highest and middle report; no middle yet repeats the first.
                 reports = (reports + [reports[0]])[:3]
             for t, v in reports:
-                m += [int(t.timestamp()), v]
+                m += [int(t.timestamp()) - m[0], v]
             lv['m'] = m
         state = {'f': fetch, 'a': 0, 'r': {}}
         if lv:
