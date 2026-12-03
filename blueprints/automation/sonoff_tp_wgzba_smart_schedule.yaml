@@ -1358,10 +1358,12 @@ actions:
   #   Within a minute of our Timer ending or a period starting: cut short, so
   #   the latest report, as the thermostat can report the idle before its new
   #   target.
-  #   The latest report is within a reporting step (0.35) of the stop point,
-  #   or a report at or above the target came with the idle, and the idle is
-  #   within learning.stop_within of the latest report: it stopped there by
-  #   its own reading, at the idle (as with a high threshold of 0).
+  #   The latest report is within a reporting step of the stop point (0.15,
+  #   as firmware 0x00001008 reports every 0.1 degrees; with older firmware's
+  #   0.3 steps some of these mornings are dropped), or a report at or above
+  #   the target came with the idle, and the idle is within
+  #   learning.stop_within of the latest report: it stopped there by its own
+  #   reading, at the idle (as with a high threshold of 0).
   #   A report that comes with the idle is not used itself, as the reading
   #   jumps once the heating stops.
   #   Otherwise, if our Timer ended after the start and at or before the idle,
@@ -1457,7 +1459,7 @@ actions:
               {% set stop = m[2] + high_threshold %}
               {% if m | count == 9 and (reached or ns.cut) %}
                 {% set te, ve = m[5], m[6] %}
-              {% elif m | count == 9 and since - m[5] <= c.stop_within and (m[6] >= stop - 0.35 or (fresh and rv >= m[2] - 0.05)) %}
+              {% elif m | count == 9 and since - m[5] <= c.stop_within and (m[6] >= stop - 0.15 or (fresh and rv >= m[2] - 0.05)) %}
                 {% set te, ve = since, stop %}
               {% elif m | count == 9 and dropped and timer_ended and on_schedule %}
                 {% set te, ve = m[5], m[6] %}

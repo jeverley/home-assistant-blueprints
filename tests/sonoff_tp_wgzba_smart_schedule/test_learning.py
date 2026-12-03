@@ -183,12 +183,13 @@ def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():
 
 
 def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
-    # High threshold 0: the thermostat stops at 21.0 about 06:45, but the
-    # Warmed up run is held up until our Timer hands over to period 3.
+    # High threshold 0, on older firmware's 0.3 C reports: the thermostat
+    # stops at 21.0 about 06:45, with the latest report 20.9, but the Warmed
+    # up run is held up until our Timer hands over to period 3.
     sched = {'Schedule 1': [('00:00', 16), ('06:30', 21), ('06:50', 20), ('22:30', 16)],
              'Schedule 2': [('00:00', 16), ('06:30', 19), ('06:50', 18), ('22:30', 16)],
              'Schedule 3': [('00:00', 12)]}
-    w = house(room=19.0, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=2.2)
+    w = house(room=19.1, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=2.2, step=0.3)
     w.hold_trigger('warmed')
     seen = {}
 
@@ -204,12 +205,14 @@ def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
 
 
 def test_a_later_top_up_idle_is_not_taken_for_the_stop_point():
-    # The warm-up's own idle was missed. Its latest report is 20.9 at 06:30
-    # (within 0.35 of the 21.2 stop point); an idle 46 minutes later belongs
-    # to a later top-up, so the measurement is dropped rather than ended at
-    # the stop point then. Within 30 minutes it would count.
+    # High threshold 0. The warm-up's own idle was missed. Its latest report
+    # is 20.9 at 06:30 (within 0.15 of the 21.0 stop point); an idle 46
+    # minutes later belongs to a later top-up, so the measurement is dropped
+    # rather than ended at the stop point then. Within 30 minutes it would
+    # count.
     for idle_at, counted in ((T(7, 16), False), (T(6, 50), True)):
         w = World(room=20.9, start=T(5, 50), inputs={'getting_up_enabled': False, 'bedtime_enabled': False})
+        w.set('number.t_heating_high_threshold', '0')
         w.seed(learned=LEARNED, measuring=(T(5, 50), 19.0, 21.0, (T(6, 0), 19.3), (T(6, 30), 20.9)))
         w.set('sensor.t_hvac_action', 'heating', when=T(5, 50))
         w.now = idle_at
