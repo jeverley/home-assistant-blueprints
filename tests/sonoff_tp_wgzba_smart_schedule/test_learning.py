@@ -177,24 +177,30 @@ def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():
     # High threshold 0.5: the first report at or above 21 comes in the same
     # minute as the idle, so the stop point (21.5 at the idle) is the end.
     w = house(room=19.0, alarm=T(7, 0), learned=LEARNED, high_threshold=0.5)
-    # At 06:56, clear of period 2's start, with the latest report 20.6.
+    # At 06:56, clear of period 2's start, with the latest report 20.7.
     w.advance(T(7, 40), on_minute=lambda w: w.thermostat_stops(temp=21.5) if w.now == T(6, 56) else None)
     assert w.learned()[0] == 2.6 and w.measuring() is None, w.helper()
 
 
 def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
-    # High threshold 0: the thermostat stops at 21.0 about 06:45, but the
-    # Warmed up run is held up until our Timer hands over to period 3.
+    # High threshold 0: the thermostat stops at 21.0 about 06:42, with the
+    # latest report recorded 20.9. The 21.0 report that comes with the idle
+    # and the Warmed up run are both held up until our Timer hands over to
+    # period 3 at 06:50.
     sched = {'Schedule 1': [('00:00', 16), ('06:30', 21), ('06:50', 20), ('22:30', 16)],
              'Schedule 2': [('00:00', 16), ('06:30', 19), ('06:50', 18), ('22:30', 16)],
              'Schedule 3': [('00:00', 12)]}
-    w = house(room=19.0, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=2.2)
+    w = house(room=19.0, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=3.5)
     w.hold_trigger('warmed')
     seen = {}
 
     def note(w):
-        if 'idle' not in seen and w.states['sensor.t_hvac_action'].state == 'idle' and w.measuring():
-            seen['idle'], seen['m'] = w.now.timestamp(), w.measuring()
+        if w.measuring():
+            seen['m'] = w.measuring()
+            if len(seen['m']) == 9 and seen['m'][6] >= 20.9:
+                w.hold_trigger('warming')
+        elif 'm' in seen and 'idle' not in seen and w.states['sensor.t_hvac_action'].state == 'idle':
+            seen['idle'] = w.states['sensor.t_hvac_action'].last_changed.timestamp()
     w.advance(T(7, 10), on_minute=note)
     m = seen['m']
     # Ended at the stop point (21.0) at the idle, not at the latest report:
@@ -204,18 +210,36 @@ def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
 
 
 def test_a_later_top_up_idle_is_not_taken_for_the_stop_point():
-    # The warm-up's own idle was missed. Its latest report is 20.9 at 06:30
-    # (within 0.35 of the 21.2 stop point); an idle 46 minutes later belongs
-    # to a later top-up, so the measurement is dropped rather than ended at
-    # the stop point then. Within 30 minutes it would count.
+    # High threshold 0. The warm-up's own idle was missed. Its latest report
+    # is 20.9 at 06:30 (within 0.15 of the 21.0 stop point); an idle 46
+    # minutes later belongs to a later top-up, so the measurement is dropped
+    # rather than ended at the stop point then. Within 30 minutes it would
+    # count.
     for idle_at, counted in ((T(7, 16), False), (T(6, 50), True)):
         w = World(room=20.9, start=T(5, 50), inputs={'getting_up_enabled': False, 'bedtime_enabled': False})
+        w.set('number.t_heating_high_threshold', '0')
         w.seed(learned=LEARNED, measuring=(T(5, 50), 19.0, 21.0, (T(6, 0), 19.3), (T(6, 30), 20.9)))
         w.set('sensor.t_hvac_action', 'heating', when=T(5, 50))
         w.now = idle_at
         w.set('sensor.t_hvac_action', 'idle')
         w.run('warmed')
         assert (w.learned() != LEARNED) == counted, (idle_at, w.helper())
+        assert w.measuring() is None
+
+
+def test_an_idle_more_than_a_reporting_step_below_the_stop_point_is_dropped():
+    # High threshold 0, so the stop point is the 21.0 target. The thermostat
+    # reports every 0.1 C, so an idle with the latest report 20.8 did not
+    # come from reaching the stop point, and it is dropped. 20.9 counts.
+    for latest, counted in ((20.8, False), (20.9, True)):
+        w = World(room=latest, start=T(5, 50), inputs={'getting_up_enabled': False, 'bedtime_enabled': False})
+        w.set('number.t_heating_high_threshold', '0')
+        w.seed(learned=LEARNED, measuring=(T(5, 50), 19.0, 21.0, (T(6, 0), 19.3), (T(6, 30), latest)))
+        w.set('sensor.t_hvac_action', 'heating', when=T(5, 50))
+        w.now = T(6, 32)
+        w.set('sensor.t_hvac_action', 'idle')
+        w.run('warmed')
+        assert (w.learned() != LEARNED) == counted, (latest, w.helper())
         assert w.measuring() is None
 
 

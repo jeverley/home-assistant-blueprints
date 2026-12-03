@@ -102,7 +102,7 @@ def house(schedules=None, room=19.0, start=None, alarm=None, learned=None, hold=
     given, the learned values seeded, the alarm set, the triggers primed and a
     catch-up run, as after a restart. hold keeps the room at its start
     temperature until it is heated. world: World options (rate, lag, loss,
-    group, reporting, fresh_on_apply)."""
+    headroom, group, reporting, fresh_on_apply)."""
     inputs = dict(inputs or {})
     inputs.setdefault('getting_up_enabled', False)
     inputs.setdefault('bedtime_enabled', False)
@@ -330,7 +330,7 @@ class World:
     def _report(self, force=False):
         r = self.room
         v = round(r['temp'] + 1e-9, 1)
-        if force or not self.reporting or r['rep'] is None or abs(v - r['rep']) >= 0.3 - 1e-9 \
+        if force or not self.reporting or r['rep'] is None or abs(v - r['rep']) >= 0.1 - 1e-9 \
                 or (self.now - r['rep_t']).total_seconds() >= 900:
             r['rep'], r['rep_t'] = v, self.now
             st = self.states['climate.t']
