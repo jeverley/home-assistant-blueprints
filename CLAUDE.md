@@ -22,4 +22,4 @@
 
 ## Blueprint notes
 Read a blueprint's notes before changing it:
-- Sonoff TP-WGZBA smart schedule: `tests/sonoff_tp_wgzba_smart_schedule/CLAUDE.md`
+- Sonoff TP-WGZBA smart schedule: `tests/sonoff_tp_wgzba_smart_schedule/README.md`

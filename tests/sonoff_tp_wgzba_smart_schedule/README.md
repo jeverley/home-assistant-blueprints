@@ -28,8 +28,10 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   just enough of Home Assistant (states, the template functions the blueprint
   uses, its triggers, conditions and actions) and of the thermostat (its stored
   schedules, the override Timer, its work mode (Off heats only for frost
-  protection), its external contact sensor (on suspends heating), its heating hysteresis, the room warming and
-  cooling, and its temperature reports in 0.3 °C steps or every 15 minutes).
+  protection), its external contact sensor (on suspends heating), its heating
+  hysteresis, the room warming (at a steady rate, or levelling off `headroom`
+  degrees above where the heating started) and cooling, and its temperature
+  reports in 0.3 °C steps or every 15 minutes).
   `fresh_on_apply=False` models firmware that keeps its hysteresis when an
   override is applied. While an entity reads unavailable (as when ZHA reloads),
   the thermostat carries on with its own values without reporting them, and
@@ -54,6 +56,17 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   from `data/mornings.csv`, each checked against figures worked out
   independently from its reports. `test_presence.py` also replays two days of
   real trips from `data/trips.csv` and checks when pre-heating started.
+
+## Writing tests
+
+- Add or update a test for each behaviour change, and run them all before
+  committing.
+- Work out expected figures independently, from the reports or the physics,
+  rather than copying them from the blueprint's own output.
+- The State helper is limited to 255 characters. Keep stored keys short, and
+  check new state against the length test in `test_learning.py`.
+- The blueprint works with the heating as it is set up, rather than relying
+  on boiler or radiator changes.
 
 ## Data
 
