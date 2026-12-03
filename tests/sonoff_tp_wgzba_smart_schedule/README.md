@@ -31,8 +31,7 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   protection), its external contact sensor (on suspends heating), its heating
   hysteresis, the room warming (at a steady rate, or levelling off `headroom`
   degrees above where the heating started) and cooling, and its temperature
-  reports in 0.1 °C steps (`step=0.3` for older firmware) or every 15
-  minutes).
+  reports in 0.1 °C steps or every 15 minutes).
   `fresh_on_apply=False` models firmware that keeps its hysteresis when an
   override is applied. While an entity reads unavailable (as when ZHA reloads),
   the thermostat carries on with its own values without reporting them, and

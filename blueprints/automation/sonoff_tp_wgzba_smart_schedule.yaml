@@ -1359,8 +1359,7 @@ actions:
   #   the latest report, as the thermostat can report the idle before its new
   #   target.
   #   The latest report is within a reporting step of the stop point (0.15,
-  #   as firmware 0x00001008 reports every 0.1 degrees; with older firmware's
-  #   0.3 steps some of these mornings are dropped), or a report at or above
+  #   as the thermostat reports every 0.1 degrees), or a report at or above
   #   the target came with the idle, and the idle is within
   #   learning.stop_within of the latest report: it stopped there by its own
   #   reading, at the idle (as with a high threshold of 0).

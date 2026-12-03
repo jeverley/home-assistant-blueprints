@@ -183,19 +183,24 @@ def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():
 
 
 def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
-    # High threshold 0, on older firmware's 0.3 C reports: the thermostat
-    # stops at 21.0 about 06:45, with the latest report 20.9, but the Warmed
-    # up run is held up until our Timer hands over to period 3.
+    # High threshold 0: the thermostat stops at 21.0 about 06:42, with the
+    # latest report recorded 20.9. The 21.0 report that comes with the idle
+    # and the Warmed up run are both held up until our Timer hands over to
+    # period 3 at 06:50.
     sched = {'Schedule 1': [('00:00', 16), ('06:30', 21), ('06:50', 20), ('22:30', 16)],
              'Schedule 2': [('00:00', 16), ('06:30', 19), ('06:50', 18), ('22:30', 16)],
              'Schedule 3': [('00:00', 12)]}
-    w = house(room=19.1, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=2.2, step=0.3)
+    w = house(room=19.0, alarm=T(6, 20), learned=LEARNED, high_threshold=0, schedules=sched, rate=3.5)
     w.hold_trigger('warmed')
     seen = {}
 
     def note(w):
-        if 'idle' not in seen and w.states['sensor.t_hvac_action'].state == 'idle' and w.measuring():
-            seen['idle'], seen['m'] = w.now.timestamp(), w.measuring()
+        if w.measuring():
+            seen['m'] = w.measuring()
+            if len(seen['m']) == 9 and seen['m'][6] >= 20.9:
+                w.hold_trigger('warming')
+        elif 'm' in seen and 'idle' not in seen and w.states['sensor.t_hvac_action'].state == 'idle':
+            seen['idle'] = w.states['sensor.t_hvac_action'].last_changed.timestamp()
     w.advance(T(7, 10), on_minute=note)
     m = seen['m']
     # Ended at the stop point (21.0) at the idle, not at the latest report:

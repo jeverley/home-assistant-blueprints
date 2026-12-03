@@ -102,7 +102,7 @@ def house(schedules=None, room=19.0, start=None, alarm=None, learned=None, hold=
     given, the learned values seeded, the alarm set, the triggers primed and a
     catch-up run, as after a restart. hold keeps the room at its start
     temperature until it is heated. world: World options (rate, lag, loss,
-    headroom, step, group, reporting, fresh_on_apply)."""
+    headroom, group, reporting, fresh_on_apply)."""
     inputs = dict(inputs or {})
     inputs.setdefault('getting_up_enabled', False)
     inputs.setdefault('bedtime_enabled', False)
@@ -159,12 +159,10 @@ class World:
     room: initial room temperature; rate (C/h while heating, after lag
     minutes), loss (C/h while idle). headroom: with it, the room warms at rate
     at first and levels off this far above where the heating started.
-    step: the change in degrees that makes the thermostat report (0.1 from
-    firmware 0x00001008, 0.3 before), as well as every 15 minutes.
     """
 
     def __init__(self, schedules=None, inputs=None, start=None, room=19.0, rate=4.0, lag=8.0, loss=0.1,
-                 headroom=None, step=0.1, group='Schedule 1', reporting=True, fresh_on_apply=True, blueprint=BLUEPRINT):
+                 headroom=None, group='Schedule 1', reporting=True, fresh_on_apply=True, blueprint=BLUEPRINT):
         self.bp_raw = load_blueprint(blueprint)
         self.inputs = input_defaults(self.bp_raw)
         self.inputs.update({
@@ -186,7 +184,6 @@ class World:
         self.log: list[str] = []
         self.runs: list[dict] = []
         self.reporting = reporting
-        self.step = step
         self.fresh_on_apply = fresh_on_apply
         self.timer_end = None
         self.room = dict(temp=room, rate=rate, lag=lag, loss=loss, headroom=headroom, heating=False,
@@ -333,7 +330,7 @@ class World:
     def _report(self, force=False):
         r = self.room
         v = round(r['temp'] + 1e-9, 1)
-        if force or not self.reporting or r['rep'] is None or abs(v - r['rep']) >= self.step - 1e-9 \
+        if force or not self.reporting or r['rep'] is None or abs(v - r['rep']) >= 0.1 - 1e-9 \
                 or (self.now - r['rep_t']).total_seconds() >= 900:
             r['rep'], r['rep_t'] = v, self.now
             st = self.states['climate.t']
