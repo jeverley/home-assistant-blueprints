@@ -401,12 +401,19 @@ trigger_variables:
   proximity_devices: !input proximity_devices
   # Shared with the actions, so the triggers and actions agree: the weight one
   # measured morning gives, after which the learned warm-up time is used; the
-  # dead time and minutes per degree used until then, a typical radiator
-  # system's; and the limits on a lead in minutes. heat_within is the seconds
-  # after a warm-up measurement starts the thermostat must be heating by.
+  # dead time (minutes), response (minutes) and headroom (degrees) used until
+  # then, a typical radiator system's; and the limits on a lead in minutes.
+  # heat_within is the seconds after a warm-up measurement starts the
+  # thermostat must be heating by.
+  #
+  # The lead for a rise is the dead time plus the response times
+  # ln(headroom / (headroom - rise)): the room warms quickly at first and
+  # more slowly as it nears the headroom, how far above its start it can
+  # rise. A rise at or beyond the headroom gets the longest lead.
   min_weight: 1
   start_dead: 10
-  start_rate: 20
+  start_response: 35
+  start_headroom: 3
   lead_min: 10
   lead_max: 180
   heat_within: 120
@@ -522,9 +529,10 @@ variables:
   #   start_window: seconds after the start or period 2 a measurement may
   #     start, so a queued run still counts.
   #   min_span: the least rise between the first report and the end, in
-  #     degrees, for a morning's rate.
-  #   min_rate, max_rate, max_dead: limits on a morning's rate (minutes per
-  #     degree) and dead time (minutes).
+  #     degrees, for a morning to be fitted.
+  #   min_response, max_response, max_dead, min_headroom, max_headroom: limits
+  #     on a morning's response and dead time (minutes) and headroom
+  #     (degrees).
   #   stop_within: seconds after the latest report an idle still counts as
   #     the warm-up reaching the stop point, rather than a later top-up.
   learning:
@@ -535,9 +543,11 @@ variables:
     regroup_margin: 60
     start_window: 300
     min_span: 0.2
-    min_rate: 3
-    max_rate: 60
+    min_response: 3
+    max_response: 300
     max_dead: 120
+    min_headroom: 0.3
+    max_headroom: 8
     stop_within: 1800
   # Nobody is home: the home zone is empty, and no area is occupied or has
   # been for the empty delay. The zone is checked first, so the areas are only
@@ -630,7 +640,7 @@ triggers:
       {% set g = ents | select('match', '^select\\..*_schedule_group$') | first | default('') %}
       {{ g != '' and has_value(g) and ents | select('is_state', 'unavailable') | first is not defined }}
   # The lead is the warm-up time with Warm on time on (learned once a morning
-  # has been measured, from start_dead and start_rate until then), otherwise 5
+  # has been measured, from the starting values until then), otherwise 5
   # minutes, so the morning starts at the alarm. Keep this in step with the
   # lead_minutes variable, which explains it, and the Late start hold due
   # trigger. The lead shrinks as the room warms, so once today's morning has
@@ -653,9 +663,11 @@ triggers:
            and rs | timestamp_custom('%Y-%m-%d') == now().strftime('%Y-%m-%d') %}
       {% set room = state_attr(c, 'current_temperature') | float(none) if c != '' else none %}
       {% set p2t = states(t2) | float(none) if t2 != '' else none %}
-      {% set la = l.v | default([0, 0, 0]) %}
-      {% set la = la if la[0] >= min_weight else [0, start_dead, start_rate] %}
-      {% set lead = ([[la[1] + la[2] * (p2t - room), lead_min] | max, lead_max] | min) | int
+      {% set la = l.v | default([]) %}
+      {% set la = la if la | count == 4 and la[0] >= min_weight else [0, start_dead, start_response, start_headroom] %}
+      {% set rise = p2t - room if room is not none and p2t is not none else 0 %}
+      {% set lead = (lead_min if rise <= 0 else lead_max if rise >= la[3] * 0.98
+           else [[la[1] + la[2] * log(la[3] / (la[3] - rise)), lead_min] | max, lead_max] | min) | int
            if warm_on_time_enabled and room is not none and p2t is not none else 5 %}
       {{ a is not none and now() < a and (started or a - timedelta(minutes=lead) <= now()) }}
   # Reads the period 2 time from the last fetch, so it can fire just before
@@ -674,9 +686,11 @@ triggers:
       {% set l = (raw | from_json(default={})).l | default({}) if raw is match('^\\{') else {} %}
       {% set room = state_attr(c, 'current_temperature') | float(none) if c != '' else none %}
       {% set p2t = states(t2) | float(none) if t2 != '' else none %}
-      {% set la = l.v | default([0, 0, 0]) %}
-      {% set la = la if la[0] >= min_weight else [0, start_dead, start_rate] %}
-      {% set lead = ([[la[1] + la[2] * (p2t - room), lead_min] | max, lead_max] | min) | int
+      {% set la = l.v | default([]) %}
+      {% set la = la if la | count == 4 and la[0] >= min_weight else [0, start_dead, start_response, start_headroom] %}
+      {% set rise = p2t - room if room is not none and p2t is not none else 0 %}
+      {% set lead = (lead_min if rise <= 0 else lead_max if rise >= la[3] * 0.98
+           else [[la[1] + la[2] * log(la[3] / (la[3] - rise)), lead_min] | max, lead_max] | min) | int
            if warm_on_time_enabled and room is not none and p2t is not none else 5 %}
       {% set p = ents | select('match', '^select\\..*_schedule_period_2_time$') | first | default('') %}
       {% set s = states(p) if p != '' else '' %}
@@ -717,8 +731,8 @@ triggers:
       {% set pents = ents | select('search', '_schedule_period_') | list %}
       {% set raw = states(state_helper) %}
       {% set st = raw | from_json(default={}) if raw is match('^\\{') else {} %}
-      {% set a = (st.l | default({})).v | default([0, 0, 0]) %}
-      {% set a = a if a[0] >= min_weight else [0, start_dead, start_rate] %}
+      {% set a = (st.l | default({})).v | default([]) %}
+      {% set a = a if a | count == 4 and a[0] >= min_weight else [0, start_dead, start_response, start_headroom] %}
       {% set r = st.r | default({}) %}
       {% set t = now().timestamp() %}
       {% set ns = namespace(on=r.k | default('') == 'e' and not r.c | default(0) and 0 < r.s | default(0) | int <= t < r.w | default(0) | int,
@@ -732,7 +746,9 @@ triggers:
           {% if ns.open and tm is match('^[0-9]{2}:[0-9]{2}') %}
             {% if ns.prev is not none and temp is not none and temp > ns.prev and room <= temp + low + 0.05 %}
               {% set at = today_at(tm[:5]).timestamp() %}
-              {% set lead = ([[a[1] + a[2] * (temp - room), lead_min] | max, lead_max] | min) | int %}
+              {% set rise = temp - room %}
+              {% set lead = (lead_min if rise <= 0 else lead_max if rise >= a[3] * 0.98
+                   else [[a[1] + a[2] * log(a[3] / (a[3] - rise)), lead_min] | max, lead_max] | min) | int %}
               {% set ns.on = ns.on or at - lead * 60 <= t <= at - 60 %}
             {% endif %}
             {% set ns.prev = temp %}
@@ -777,7 +793,7 @@ triggers:
            | select('match', '^sensor\\..*_hvac_action$') | first | default('') %}
       {% set raw = states(state_helper) %}
       {% set m = ((raw | from_json(default={})).l | default({})).m | default([]) if raw is match('^\\{') else [] %}
-      {{ m | count in [3, 7] and h != '' and is_state(h, 'idle') and states[h].last_changed.timestamp() > m[0] }}
+      {{ m | count in [3, 9] and h != '' and is_state(h, 'idle') and states[h].last_changed.timestamp() > m[0] }}
   # The thermostat reported a new temperature (its climate entity's current
   # temperature) during a warm-up being measured, above the start reading and
   # the highest report recorded, so the run records it (see Learn the warm-up
@@ -790,7 +806,7 @@ triggers:
       {% set raw = states(state_helper) %}
       {% set m = ((raw | from_json(default={})).l | default({})).m | default([]) if raw is match('^\\{') else [] %}
       {% set v = state_attr(c, 'current_temperature') | float(none) if c != '' else none %}
-      {{ m | count in [3, 7] and v is not none and v > m[1] and (m | count == 3 or v > m[6]) }}
+      {{ m | count in [3, 9] and v is not none and v > m[1] and (m | count == 3 or v > m[6]) }}
   # A warm-up is being measured but the thermostat is still idle from before
   # it started, heat_within later, so it judged the room warm enough. The run
   # drops the measurement (see Learn the warm-up time) and stops, like a Room
@@ -803,7 +819,7 @@ triggers:
            | select('match', '^sensor\\..*_hvac_action$') | first | default('') %}
       {% set raw = states(state_helper) %}
       {% set m = ((raw | from_json(default={})).l | default({})).m | default([]) if raw is match('^\\{') else [] %}
-      {{ m | count in [3, 7] and h != '' and is_state(h, 'idle') and states[h].last_changed.timestamp() <= m[0]
+      {{ m | count in [3, 9] and h != '' and is_state(h, 'idle') and states[h].last_changed.timestamp() <= m[0]
          and now().timestamp() - m[0] >= heat_within }}
   # The thermostat is back on its schedule after a hand adjustment (at the
   # next period) or manual mode, so the routine picks up where it left off.
@@ -1353,12 +1369,16 @@ actions:
   #   turned off takes it off its schedule, so is not counted.
   #   Otherwise it stopped for another reason (such as an open window), and
   #   the measurement is dropped.
-  # It runs before a run defers, so a deferred run still counts. Between the
-  # first report and the end, the minutes per degree give the rate. The time
-  # to the first report, less the rate times the rise to it, gives the dead
-  # time. Both are added to learn.v ([weight, dead time, rate]), running
-  # averages with each earlier morning counting less (learning.memory), kept
-  # within their limits.
+  # It runs before a run defers, so a deferred run still counts. The first
+  # report, the first at or past halfway to the target (the middle report,
+  # kept last in m) and the end are fitted to the warm-up curve: minutes =
+  # dead time + response x ln(headroom / (headroom - rise)), rises measured
+  # from the start reading. With all three, the headroom is the one that fits
+  # best (in 0.05 steps above the end's rise), solving the other two. With no
+  # distinct middle report, the learned headroom is kept and the other two
+  # solved from the first report and the end. All three are added to learn.v
+  # ([weight, dead time, response, headroom]), running averages with each
+  # earlier morning counting less (learning.memory), kept within their limits.
   # It is dropped if the room rose less than learning.min_rise in all or
   # learning.min_span between the first report and the end, took over
   # learning.max_minutes, or was not read within learning.read_within of an
@@ -1375,14 +1395,15 @@ actions:
   - alias: Learn the warm-up time
     if:
       - condition: template
-        value_template: "{{ (state.learn | default({})).m | default([]) | count in [3, 7] }}"
+        value_template: "{{ (state.learn | default({})).m | default([]) | count in [3, 9] }}"
     then:
       - variables:
           state: >-
             {% set l = state.learn %}
             {% set m = l.m %}
             {% set c = learning %}
-            {% set a = l.v | default([0, 0, 0]) %}
+            {% set a = l.v | default([]) %}
+            {% set a = a if a | count == 4 else [0, 0, 0, 0] %}
             {% set kept = {'v': a} if a[0] > 0 else {} %}
             {% set h = states[hvac_action_sensor] %}
             {% set since = h.last_changed.timestamp() if h is not none else 0 %}
@@ -1417,30 +1438,78 @@ actions:
                  or (h is not none and h.state == 'idle' and since <= m[0]
                      and now().timestamp() - m[0] >= heat_within) %}
             {% set fresh = rv is not none and rv > m[1] and rt >= m[0] and (m | count == 3 or rv > m[6]) %}
-            {% set m = (m + [rt, rv, rt, rv] if m | count == 3 else m[:5] + [rt, rv]) if fresh and not warmed else m %}
-            {% set reached = m | count == 7 and m[6] >= m[2] - 0.05 %}
+            {% set half = (m[1] + m[2]) / 2 %}
+            {% set m = (m + [rt, rv, rt, rv, rt, rv] if m | count == 3
+                 else m[:5] + [rt, rv] + ([rt, rv] if m[7] == m[3] and rv >= half - 0.05 else m[7:9]))
+                 if fresh and not warmed else m %}
+            {% set reached = m | count == 9 and m[6] >= m[2] - 0.05 %}
             {% set te, ve = none, none %}
             {% if warmed and not regrouped and not cancelled and not hand %}
               {% set stop = m[2] + high_threshold %}
-              {% if m | count == 7 and (reached or ns.cut) %}
+              {% if m | count == 9 and (reached or ns.cut) %}
                 {% set te, ve = m[5], m[6] %}
-              {% elif m | count == 7 and since - m[5] <= c.stop_within and (m[6] >= stop - 0.35 or (fresh and rv >= m[2] - 0.05)) %}
+              {% elif m | count == 9 and since - m[5] <= c.stop_within and (m[6] >= stop - 0.35 or (fresh and rv >= m[2] - 0.05)) %}
                 {% set te, ve = since, stop %}
-              {% elif m | count == 7 and dropped and timer_ended and on_schedule %}
+              {% elif m | count == 9 and dropped and timer_ended and on_schedule %}
                 {% set te, ve = m[5], m[6] %}
               {% endif %}
-            {% elif m | count == 7 and (reached or raised or dropped) and not stopped %}
+            {% elif m | count == 9 and (reached or raised or dropped) and not stopped %}
               {% set te, ve = m[5], m[6] %}
             {% endif %}
             {% if te is not none %}
               {% if ve - m[1] >= c.min_rise - 0.01 and ve - m[4] >= c.min_span - 0.01 and te > m[3]
                     and elapsed <= c.max_minutes
                     and (not warmed or reached or now().timestamp() - since <= c.read_within) %}
-                {% set rate = [[(te - m[3]) / 60 / (ve - m[4]), c.min_rate] | max, c.max_rate] | min %}
-                {% set dead = [[(m[3] - m[0]) / 60 - rate * (m[4] - m[1]), 0] | max, c.max_dead] | min %}
+                {% set p1 = [(m[3] - m[0]) / 60, m[4] - m[1]] %}
+                {% set ph = [(te - m[0]) / 60, ve - m[1]] %}
+                {% set three = m[3] < m[7] < te and m[4] < m[8] < ve %}
+                {% set pts = [p1] + ([[(m[7] - m[0]) / 60, m[8] - m[1]]] if three else []) + [ph] %}
+                {% set fit = namespace(sse=none, d=0, tau=0, h=0) %}
+                {% if three %}
+                  {% for k in range(1, 161) %}
+                    {% set hh = ph[1] + 0.05 * k %}
+                    {% set s = namespace(x=0, t=0, xx=0, xt=0) %}
+                    {% for p in pts %}
+                      {% set x = log(hh / (hh - p[1])) %}
+                      {% set s.x = s.x + x %}
+                      {% set s.t = s.t + p[0] %}
+                      {% set s.xx = s.xx + x * x %}
+                      {% set s.xt = s.xt + x * p[0] %}
+                    {% endfor %}
+                    {% set sxx = s.xx - s.x * s.x / 3 %}
+                    {% set tau = (s.xt - s.x * s.t / 3) / sxx if sxx > 0 else 0 %}
+                    {% set d = (s.t - tau * s.x) / 3 %}
+                    {% set tau = s.xt / s.xx if d < 0 else tau %}
+                    {% set d = [d, 0] | max %}
+                    {% if tau > 0 and hh <= c.max_headroom %}
+                      {% set e = namespace(v=0) %}
+                      {% for p in pts %}
+                        {% set e.v = e.v + (d + tau * log(hh / (hh - p[1])) - p[0]) ** 2 %}
+                      {% endfor %}
+                      {% if fit.sse is none or e.v < fit.sse - 0.000001 %}
+                        {% set fit.sse = e.v %}
+                        {% set fit.d = d %}
+                        {% set fit.tau = tau %}
+                        {% set fit.h = hh %}
+                      {% endif %}
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+                {% if fit.sse is none %}
+                  {% set hh = [a[3] if a[0] > 0 else start_headroom, ph[1] + 0.05] | max %}
+                  {% set x1 = log(hh / (hh - p1[1])) %}
+                  {% set x2 = log(hh / (hh - ph[1])) %}
+                  {% set fit.tau = (ph[0] - p1[0]) / (x2 - x1) %}
+                  {% set fit.d = p1[0] - fit.tau * x1 %}
+                  {% set fit.h = hh %}
+                {% endif %}
+                {% set dead = [[fit.d, 0] | max, c.max_dead] | min %}
+                {% set resp = [[fit.tau, c.min_response] | max, c.max_response] | min %}
+                {% set head = [[fit.h, c.min_headroom] | max, c.max_headroom] | min %}
                 {% set w1 = a[0] * c.memory + 1 %}
                 {% set out = {'v': [w1 | round(2), (a[1] + (dead - a[1]) / w1) | round(1),
-                                    (a[2] + (rate - a[2]) / w1) | round(1)]} %}
+                                    (a[2] + (resp - a[2]) / w1) | round(1),
+                                    (a[3] + (head - a[3]) / w1) | round(2)]} %}
               {% else %}
                 {% set out = kept %}
               {% endif %}
@@ -1709,23 +1778,25 @@ actions:
             {% set ns = namespace(t=none) %}
             {% for p in periods %}{% if today_at(p.time) <= now() %}{% set ns.t = p.temp %}{% endif %}{% endfor %}
             {{ ns.t }}
-          # The warm-up time as [dead time, minutes per degree]: the learned
+          # The warm-up curve as [dead time, response, headroom]: the learned
           # ones (learn.v, see Learn the warm-up time) once a morning has been
-          # measured, and start_dead and start_rate until then.
+          # measured, and the starting values until then.
           warm_up: >-
-            {% set a = (state.learn | default({})).v | default([0, 0, 0]) %}
-            {{ a[1:] if a[0] >= min_weight else [start_dead, start_rate] }}
-          # Minutes before the alarm to start, with Warm on time on: the dead
-          # time plus the minutes per degree (warm_up) times the rise from the
-          # room temperature now to period 2's temperature, kept within 10 and
-          # 180.
+            {% set a = (state.learn | default({})).v | default([]) %}
+            {{ a[1:] if a | count == 4 and a[0] >= min_weight else [start_dead, start_response, start_headroom] }}
+          # Minutes before the alarm to start, with Warm on time on: the lead
+          # for the rise from the room temperature now to period 2's
+          # temperature on the warm-up curve (warm_up: dead time, response and
+          # headroom, see start_headroom), kept within 10 and 180.
           # With Warm on time off, 5 minutes, so the morning starts
           # at the alarm: just before it, as the alarm sensor moves on to the
           # next alarm as it rings, and a run queued behind others still starts
           # it in time. Keep this in step with the alarm triggers.
           lead_minutes: >-
             {% set p2t = periods[1].temp if periods | count >= 2 else none %}
-            {{ ([[warm_up[0] + warm_up[1] * (p2t - room_temp), lead_min] | max, lead_max] | min) | int
+            {% set rise = p2t - room_temp if room_temp is not none and p2t is not none else 0 %}
+            {{ (lead_min if rise <= 0 else lead_max if rise >= warm_up[2] * 0.98
+                else [[warm_up[0] + warm_up[1] * log(warm_up[2] / (warm_up[2] - rise)), lead_min] | max, lead_max] | min) | int
                if warm_on_time_enabled and room_temp is not none and p2t is not none else 5 }}
           # The alarm minus the lead, when that is today too. Otherwise blank.
           alarm_start: >-
@@ -1809,7 +1880,9 @@ actions:
                 {% set at = today_at(p.time).timestamp() | int %}
                 {% if ns.out is none and p.temp is not none and q.temp is not none and p.temp > q.temp
                       and room_temp <= p.temp + low_threshold + 0.05 %}
-                  {% set lead = ([[warm_up[0] + warm_up[1] * (p.temp - room_temp), lead_min] | max, lead_max] | min) | int %}
+                  {% set rise = p.temp - room_temp %}
+                  {% set lead = (lead_min if rise <= 0 else lead_max if rise >= warm_up[2] * 0.98
+                       else [[warm_up[0] + warm_up[1] * log(warm_up[2] / (warm_up[2] - rise)), lead_min] | max, lead_max] | min) | int %}
                   {% if at - lead * 60 <= now().timestamp() <= at - min_stage %}
                     {% set ns.out = {'n': i + 1, 'at': at, 'temp': p.temp} %}
                   {% endif %}

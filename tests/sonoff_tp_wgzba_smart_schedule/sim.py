@@ -157,11 +157,12 @@ class World:
     schedules: {group: [(HH:MM, temp), ...]}, the same every day.
     inputs: blueprint inputs overriding the defaults.
     room: initial room temperature; rate (C/h while heating, after lag
-    minutes), loss (C/h while idle).
+    minutes), loss (C/h while idle). headroom: with it, the room warms at rate
+    at first and levels off this far above where the heating started.
     """
 
     def __init__(self, schedules=None, inputs=None, start=None, room=19.0, rate=4.0, lag=8.0, loss=0.1,
-                 group='Schedule 1', reporting=True, fresh_on_apply=True, blueprint=BLUEPRINT):
+                 headroom=None, group='Schedule 1', reporting=True, fresh_on_apply=True, blueprint=BLUEPRINT):
         self.bp_raw = load_blueprint(blueprint)
         self.inputs = input_defaults(self.bp_raw)
         self.inputs.update({
@@ -185,8 +186,8 @@ class World:
         self.reporting = reporting
         self.fresh_on_apply = fresh_on_apply
         self.timer_end = None
-        self.room = dict(temp=room, rate=rate, lag=lag, loss=loss, heating=False, since=self.now,
-                         rep=None, rep_t=None)
+        self.room = dict(temp=room, rate=rate, lag=lag, loss=loss, headroom=headroom, heating=False,
+                         since=self.now, base=room, rep=None, rep_t=None)
         self.trigger_state: dict[int, dict] = {}
         self.held: set[str] = set()
         self.failing: set[str] = set()
@@ -322,7 +323,7 @@ class World:
     def _set_heating(self, on):
         r = self.room
         if r['heating'] != on:
-            r['heating'], r['since'] = on, self.now
+            r['heating'], r['since'], r['base'] = on, self.now, r['temp']
             self.report('sensor.t_hvac_action', 'heating' if on else 'idle')
             self._update_climate()
 
@@ -355,7 +356,11 @@ class World:
         r = self.room
         if r['heating']:
             if (self.now - r['since']).total_seconds() >= r['lag'] * 60:
-                r['temp'] += r['rate'] / 60
+                if r['headroom']:
+                    # Levels off headroom above where it started, starting at rate.
+                    r['temp'] += r['rate'] / 60 * (1 - (r['temp'] - r['base']) / r['headroom'])
+                else:
+                    r['temp'] += r['rate'] / 60
         else:
             r['temp'] -= r['loss'] / 60
 
@@ -514,7 +519,7 @@ class World:
                  areas=lambda: list(w.areas), area_entities=lambda a: list(w.areas.get(a, [])),
                  now=lambda: w.now, today_at=today_at, timedelta=dt.timedelta, as_datetime=as_dt,
                  as_timestamp=as_ts, as_timedelta=as_timedelta, float=fl, int=it, min=min, max=max,
-                 dict=dict, range=range)
+                 dict=dict, range=range, log=lambda v, base=math.e: math.log(float(v), base))
         f = env.filters
         f.update(float=fl, int=it, as_datetime=as_dt, as_local=lambda d: d.astimezone(TZ), as_timestamp=as_ts,
                  timestamp_custom=ts_custom, from_json=from_json, to_json=lambda v: json.dumps(v, separators=(',', ':')),
@@ -776,14 +781,18 @@ class World:
 
     def seed(self, learned=None, measuring=None, fetch=0):
         """Write the State helper as the blueprint stores it. learned: [weight,
-        dead time, rate]. measuring: (start, room, target) and optionally the
-        first and highest reports as (time, value), times as datetimes."""
+        dead time, response, headroom]. measuring: (start, room, target) and
+        optionally the first, highest and middle reports as (time, value),
+        times as datetimes."""
         lv = {}
         if learned:
             lv['v'] = list(learned)
         if measuring:
             start, room, target, *reports = measuring
             m = [int(start.timestamp()), room, target]
+            if reports:
+                # First, highest and middle report; no middle yet repeats the first.
+                reports = (reports + [reports[0]])[:3]
             for t, v in reports:
                 m += [int(t.timestamp()), v]
             lv['m'] = m
