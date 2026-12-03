@@ -177,7 +177,7 @@ def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():
     # High threshold 0.5: the first report at or above 21 comes in the same
     # minute as the idle, so the stop point (21.5 at the idle) is the end.
     w = house(room=19.0, alarm=T(7, 0), learned=LEARNED, high_threshold=0.5)
-    # At 06:56, clear of period 2's start, with the latest report 20.6.
+    # At 06:56, clear of period 2's start, with the latest report 20.7.
     w.advance(T(7, 40), on_minute=lambda w: w.thermostat_stops(temp=21.5) if w.now == T(6, 56) else None)
     assert w.learned()[0] == 2.6 and w.measuring() is None, w.helper()
 
@@ -224,6 +224,22 @@ def test_a_later_top_up_idle_is_not_taken_for_the_stop_point():
         w.set('sensor.t_hvac_action', 'idle')
         w.run('warmed')
         assert (w.learned() != LEARNED) == counted, (idle_at, w.helper())
+        assert w.measuring() is None
+
+
+def test_an_idle_more_than_a_reporting_step_below_the_stop_point_is_dropped():
+    # High threshold 0, so the stop point is the 21.0 target. The thermostat
+    # reports every 0.1 C, so an idle with the latest report 20.8 did not
+    # come from reaching the stop point, and it is dropped. 20.9 counts.
+    for latest, counted in ((20.8, False), (20.9, True)):
+        w = World(room=latest, start=T(5, 50), inputs={'getting_up_enabled': False, 'bedtime_enabled': False})
+        w.set('number.t_heating_high_threshold', '0')
+        w.seed(learned=LEARNED, measuring=(T(5, 50), 19.0, 21.0, (T(6, 0), 19.3), (T(6, 30), latest)))
+        w.set('sensor.t_hvac_action', 'heating', when=T(5, 50))
+        w.now = T(6, 32)
+        w.set('sensor.t_hvac_action', 'idle')
+        w.run('warmed')
+        assert (w.learned() != LEARNED) == counted, (latest, w.helper())
         assert w.measuring() is None
 
 
