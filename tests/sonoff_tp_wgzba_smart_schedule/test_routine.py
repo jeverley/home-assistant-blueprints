@@ -8,7 +8,9 @@ UP = {'Schedule 1': [('00:00', 16), ('07:00', 21), ('07:30', 20), ('22:30', 16)]
 DOWN = {'Schedule 1': [('00:00', 15), ('07:00', 20), ('08:00', 19), ('17:00', 20), ('22:30', 15)],
         'Schedule 2': [('00:00', 15), ('07:00', 19), ('08:00', 18), ('17:00', 19), ('22:30', 15)],
         'Schedule 3': [('00:00', 12)]}
-LEARNED = [2.0, 8.0, 15.0]  # weight, dead time (min), minutes per degree
+# Weight, dead time (min), response (min), headroom (C): 8 minutes plus 15
+# minutes per degree for a 2 C rise, close to it for other rises.
+LEARNED = [2.0, 8.0, 104.3, 8.0]
 
 
 def world(schedules=UP, room=19.0, alarm=None, start=T(4, 0), learned=True, **inputs):
@@ -111,13 +113,13 @@ def test_bedtime_starts_the_night_temperature_early():
 
 def test_warm_on_time_starts_a_warmer_evening_period_early():
     # Downstairs at 19 C before the 17:00 period at 20 C: the room is at or
-    # below 20 - 0.6, so it starts 8 + 15 x 1 = 23 minutes early.
+    # below 20 - 0.6, so it starts 8 + 104.3 x ln(8 / 7) = 21 minutes early.
     w = world(schedules=DOWN, start=T(15, 0))
     w.advance(T(16, 30))
     w.set_room(19.0)
     w.advance(T(17, 10))
     t = timers(w)
-    assert t and t[0][0] == T(16, 37) and t[0][1] == 20.0, t
+    assert t and t[0][0] == T(16, 39) and t[0][1] == 20.0, t
 
 
 def test_warm_on_time_leaves_an_already_warm_room_alone():

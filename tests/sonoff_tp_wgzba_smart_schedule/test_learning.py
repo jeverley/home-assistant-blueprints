@@ -1,8 +1,13 @@
 """Learning the warm-up time: when a measurement starts, how it ends, and what
 is learned. Each test runs a morning in the simulator and checks the result."""
+import json
+from math import log
+
 from sim import World, T, house
 
-LEARNED = [2.0, 8.0, 15.0]  # weight, dead time (min), minutes per degree
+# Weight, dead time (min), response (min), headroom (C): 8 minutes plus 15
+# minutes per degree for a 2 C rise, close to it for other rises.
+LEARNED = [2.0, 8.0, 104.3, 8.0]
 
 
 def morning(room=19.0, alarm=T(7, 0), until=T(7, 50), learned=LEARNED, events=None, **kw):
@@ -22,14 +27,39 @@ def close(a, b, tol):
     return abs(a - b) <= tol
 
 
-def test_normal_morning_ends_at_the_target_and_learns_the_true_rate():
+def own(v, before=LEARNED):
+    """The morning's own dead time, response and headroom, from the running
+    averages before and after it."""
+    return [b + (a - b) * v[0] for a, b in zip(v[1:], before[1:])]
+
+
+def lead(p, rise):
+    """Minutes to warm by rise on the curve p: [dead time, response, headroom]."""
+    return p[0] + p[1] * log(p[2] / (p[2] - rise))
+
+
+def test_normal_morning_ends_at_the_target_and_learns_the_true_warm_up():
     w = morning(room=19.0)
     v = w.learned()
     assert v[0] == 2.6, v
-    # The room warms at 15 min/C after an 8 minute lag: one morning moves the
-    # averages towards those, and the rate should come out at about 15.
-    assert close(v[2], 15.0, 0.6), v
+    # The room warms at 15 min/C after an 8 minute lag. A straight line fits
+    # the curve with the largest headroom, which bends a little: the
+    # morning's own curve should give about 23 minutes for 1 C and 38 for 2.
+    p = own(v)
+    assert close(lead(p, 1), 23, 2.5) and close(lead(p, 2), 38, 1.5), (v, p)
     assert w.measuring() is None
+
+
+def test_a_room_that_levels_off_learns_its_curve():
+    # The room starts at 4 C/h and levels off 3 C above where it started,
+    # after an 8 minute lag: a response of 45 minutes and a headroom of 3. In
+    # whole minutes that is about 7 + 44.5 x ln 3 = 56 minutes for a 2 C rise,
+    # where the straight line learned before would have said 38.
+    w = morning(room=19.0, headroom=3.0, until=T(8, 0))
+    p = own(w.learned())
+    assert w.learned()[0] == 2.6 and w.measuring() is None, w.helper()
+    assert close(p[2], 3.0, 0.3), p
+    assert close(lead(p, 2), 56, 3) and close(lead(p, 1), 25, 2), p
 
 
 def test_the_morning_reaches_the_target_by_the_alarm():
@@ -38,7 +68,7 @@ def test_the_morning_reaches_the_target_by_the_alarm():
     def watch(w):
         if 'at' not in reached and w.room['temp'] >= 21.0:
             reached['at'] = w.now
-    w = house(room=19.0, alarm=T(7, 0), learned=[3.0, 8.0, 15.0])
+    w = house(room=19.0, alarm=T(7, 0), learned=[3.0, 8.0, 104.3, 8.0])
     w.advance(T(7, 30), on_minute=watch)
     assert T(6, 57) <= reached['at'] <= T(7, 2), reached
 
@@ -50,8 +80,10 @@ def test_a_dip_in_the_reading_is_ignored():
     def back(w):
         w.set_room(w.room['temp'] + 0.3)
     plain = morning(room=19.0).learned()
-    dipped = morning(room=19.0, events={(6, 45): dip, (6, 46): back}).learned()
-    assert dipped == plain, (plain, dipped)
+    dipped = morning(room=19.0, events={(6, 40): dip, (6, 41): back}).learned()
+    # The dip moves when the later reports come, so the fit moves a little,
+    # but the warm-up learned is the same.
+    assert dipped[0] == plain[0] and close(lead(own(dipped), 2), lead(own(plain), 2), 1), (plain, dipped)
 
 
 def test_cut_short_by_our_timer_ends_at_the_highest_report_not_a_later_fall():
@@ -62,9 +94,10 @@ def test_cut_short_by_our_timer_ends_at_the_highest_report_not_a_later_fall():
         w.set_room(w.room['temp'] - 0.3)
     w = morning(room=18.6, rate=2.0, until=T(8, 10), events={(7, 16): fall})
     v = w.learned()
-    # 2 C/h is 30 min/C. Measured to the fall it would be far slower.
-    rate = LEARNED[2] + (v[2] - LEARNED[2]) * 2.6  # this morning's own rate
-    assert close(rate, 30.0, 3.0), (v, rate)
+    # 2 C/h is 30 min/C: 8 + 45 = 53 minutes for 1.5 C. Measured to the fall
+    # it would be far slower.
+    p = own(v)
+    assert close(lead(p, 1.5), 53, 3), (v, p)
 
 
 def test_high_threshold_zero_ends_at_the_stop_point():
@@ -72,7 +105,7 @@ def test_high_threshold_zero_ends_at_the_stop_point():
     w2 = house(room=19.0, alarm=T(7, 0), learned=LEARNED, high_threshold=0)
     w2.advance(T(7, 50))
     assert w2.learned() and w2.learned()[0] == 2.6, w2.learned()
-    assert close(w2.learned()[2], w.learned()[2], 1.0), (w.learned(), w2.learned())
+    assert close(lead(own(w2.learned()), 2), lead(own(w.learned()), 2), 1.5), (w.learned(), w2.learned())
 
 
 def test_an_idle_well_below_the_stop_point_is_dropped():
@@ -113,13 +146,31 @@ def test_the_first_morning_uses_the_starting_values_and_the_second_its_own():
     first = w.learned()
     assert first and first[0] == 1.0, first
     start = next(r for r in w.runs if r['id'] == 'early-alarm' and any('override_apply' in c for c in r['calls']))
-    # Starting values: 10 + 20 x (21 - 19) = 50 minutes before 07:00.
-    assert start['time'] == T(6, 10), start['time']
+    # Starting values: 10 + 35 x ln(3 / (3 - 2)) = 48 minutes before 07:00.
+    assert start['time'] == T(6, 12), start['time']
 
 
 def test_the_helper_stays_within_255_characters():
+    # Mid warm-up from a cold room, with a morning plan, its day noted and
+    # all three reports: with furthest points for two people away added, it
+    # still fits, so the measurement is not dropped to make room.
     w = morning(room=17.0, until=T(6, 30))
-    assert len(w.states['input_text.state'].state) <= 255
+    h = w.helper()
+    assert len(h['l'].get('m', [])) == 9 and 'd' in h and h.get('r'), h
+    h['g'] = [9999, 9999]
+    assert len(json.dumps(h, separators=(',', ':'))) <= 255, (len(json.dumps(h, separators=(',', ':'))), h)
+
+
+def test_a_measurement_left_by_an_older_version_is_dropped():
+    # A measurement in an older form (7 numbers) is dropped rather than left
+    # to block learning, keeping what was learned.
+    w = house(room=19.0, learned=LEARNED)
+    h = w.helper()
+    ts = int(w.now.timestamp())
+    h['l']['m'] = [ts, 19.0, 21.0, ts + 600, 19.3, ts + 1200, 20.1]
+    w.set('input_text.state', json.dumps(h, separators=(',', ':')))
+    w.run('catch-up')
+    assert w.measuring() is None and w.learned() == LEARNED, w.helper()
 
 
 def test_a_target_report_that_arrives_with_the_idle_confirms_the_stop_point():
@@ -146,9 +197,10 @@ def test_an_idle_handled_after_our_timer_drops_still_ends_at_the_stop_point():
             seen['idle'], seen['m'] = w.now.timestamp(), w.measuring()
     w.advance(T(7, 10), on_minute=note)
     m = seen['m']
-    # Ended at the stop point (21.0) at the idle, not at the latest report.
-    rate = (seen['idle'] - m[3]) / 60 / (21.0 - m[4])
-    assert abs(w.learned()[2] - (15.0 + (rate - 15.0) / 2.6)) < 0.11, (w.helper(), m, rate)
+    # Ended at the stop point (21.0) at the idle, not at the latest report:
+    # the morning's curve passes through it.
+    p = own(w.learned())
+    assert close(lead(p, 21.0 - m[1]), (seen['idle'] - m[0]) / 60, 1.5), (w.helper(), m, p)
 
 
 def test_a_later_top_up_idle_is_not_taken_for_the_stop_point():
@@ -174,7 +226,9 @@ def test_a_later_periods_early_start_raising_the_target_ends_the_measurement():
     w = house(room=16.0, rate=1.5, schedules=sched)
     w.advance(T(8, 0))
     v = w.learned()
-    assert v and v[0] == 1.0 and abs(v[2] - 40.0) < 2.0, w.helper()
+    # 40 min/C after an 8 minute lag: 128 minutes for 3 C, give or take the
+    # bend of the largest headroom.
+    assert v and v[0] == 1.0 and close(lead(v[1:], 3), 128, 12), w.helper()
 
 
 
@@ -209,8 +263,10 @@ def test_an_idle_after_our_timer_ends_with_the_target_dropped_counts():
     assert w.states['climate.t'].attributes['temperature'] == 20.0
     v = w.learned()
     assert w.measuring() is None and v[0] == 2.6, w.helper()
-    # 137 minutes for 1.6 C is 85.6 minutes per degree, capped at 60.
-    assert abs(v[2] - (15.0 + (60.0 - 15.0) / 2.6)) < 0.11, v
+    # 0.3 C at 05:02 and 1.9 C at 07:19, with no report between: with the
+    # learned 8 C headroom that needs a response of 588 minutes, capped at
+    # 300, and no dead time.
+    assert v == [2.6, 4.9, 179.6, 8.0], v
 
 
 def test_a_target_lowered_by_hand_after_our_timer_is_not_counted():
