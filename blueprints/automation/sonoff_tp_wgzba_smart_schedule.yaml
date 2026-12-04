@@ -400,7 +400,7 @@ trigger_variables:
   geofencing_timeout: !input geofencing_timeout
   proximity_devices: !input proximity_devices
   # Shared with the actions, so the triggers and actions agree: the weight one
-  # measured morning gives, after which the learned warm-up time is used; the
+  # fully counted morning gives (see learning.full_rise), after which the learned warm-up time is used; the
   # dead time (minutes), response (minutes) and headroom (degrees) used until
   # then, a typical radiator system's; and the limits on a lead in minutes.
   # heat_within is the seconds after a warm-up measurement starts the
@@ -537,6 +537,12 @@ variables:
   #     the warm-up reaching the stop point, rather than a later top-up.
   #   headroom_margin: with only two reports, the least headroom above the
   #     end's rise, in degrees.
+  #   middle: how far towards the target, as a fraction of the rise, the
+  #     middle report is taken. Late in the warm-up, where the room slows,
+  #     it shows how the room levels off; at halfway the curve is still
+  #     nearly straight.
+  #   full_rise: a morning rising this many degrees or more counts fully, a
+  #     smaller rise in proportion, as it shows less of the curve.
   learning:
     memory: 0.8
     min_rise: 0.4
@@ -552,6 +558,8 @@ variables:
     max_headroom: 8
     stop_within: 1800
     headroom_margin: 0.5
+    middle: 0.7
+    full_rise: 1
   # Nobody is home: the home zone is empty, and no area is occupied or has
   # been for the empty delay. The zone is checked first, so the areas are only
   # looked at when it is empty. Area sensors are occupancy sensors in any
@@ -1376,8 +1384,8 @@ actions:
   #   the measurement is dropped.
   # It runs before a run defers, so a deferred run still counts. The first
   # report, a middle report (kept last in m: the first report after the first
-  # one at or past halfway to the target) and the end are fitted to the warm-up curve: minutes =
-  # dead time + response x ln(headroom / (headroom - rise)), rises measured
+  # one at or past learning.middle of the way to the target) and the end are
+  # fitted to the warm-up curve: minutes = dead time + response x ln(headroom / (headroom - rise)), rises measured
   # from the start reading. With all three, the headroom is the one that fits
   # best (in 0.05 steps above the end's rise), solving the other two. With no
   # distinct middle report, two points cannot show how the room levels off,
@@ -1385,7 +1393,8 @@ actions:
   # above the end's rise, and the other two solved from the first report and
   # the end. All three are added to learn.v
   # ([weight, dead time, response, headroom]), running averages with each
-  # earlier morning counting less (learning.memory), kept within their limits.
+  # earlier morning counting less (learning.memory) and a morning rising less
+  # than learning.full_rise counting in proportion, kept within their limits.
   # It is dropped if the room rose less than learning.min_rise in all or
   # learning.min_span between the first report and the end, took over
   # learning.max_minutes, or was not read within learning.read_within of an
@@ -1448,9 +1457,9 @@ actions:
                  or (h is not none and h.state == 'idle' and since <= m[0]
                      and now().timestamp() - m[0] >= heat_within) %}
             {% set fresh = rv is not none and rv > m[1] and rt >= m[0] and (m | count == 3 or rv > m[6]) %}
-            {% set half = (m[1] + m[2]) / 2 %}
+            {% set mid = m[1] + (m[2] - m[1]) * c.middle %}
             {% set m = (m + [rt, rv, rt, rv, rt, rv] if m | count == 3
-                 else m[:5] + [rt, rv] + ([rt, rv] if m[7] == m[3] and rv >= half - 0.05 else m[7:9]))
+                 else m[:5] + [rt, rv] + ([rt, rv] if m[7] == m[3] and rv >= mid - 0.05 else m[7:9]))
                  if fresh and not warmed else m %}
             {% set reached = m | count == 9 and m[6] >= m[2] - 0.05 %}
             {% set te, ve = none, none %}
@@ -1516,10 +1525,11 @@ actions:
                 {% set dead = [[fit.d, 0] | max, c.max_dead] | min %}
                 {% set resp = [[fit.tau, c.min_response] | max, c.max_response] | min %}
                 {% set head = [[fit.h, c.min_headroom] | max, c.max_headroom] | min %}
-                {% set w1 = a[0] * c.memory + 1 %}
-                {% set out = {'v': [w1 | round(2), (a[1] + (dead - a[1]) / w1) | round(1),
-                                    (a[2] + (resp - a[2]) / w1) | round(1),
-                                    (a[3] + (head - a[3]) / w1) | round(2)]} %}
+                {% set q = [ph[1] / c.full_rise, 1] | min %}
+                {% set w1 = a[0] * c.memory + q %}
+                {% set out = {'v': [w1 | round(2), (a[1] + (dead - a[1]) * q / w1) | round(1),
+                                    (a[2] + (resp - a[2]) * q / w1) | round(1),
+                                    (a[3] + (head - a[3]) * q / w1) | round(2)]} %}
               {% else %}
                 {% set out = kept %}
               {% endif %}
