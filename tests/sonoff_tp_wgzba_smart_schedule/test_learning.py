@@ -150,6 +150,32 @@ def test_the_first_morning_uses_the_starting_values_and_the_second_its_own():
     assert start['time'] == T(6, 12), start['time']
 
 
+def test_a_small_rise_counts_in_proportion():
+    # A 0.6 C rise counts 0.6 of a morning: the weight goes from 2.0 to
+    # 2.0 x 0.8 + 0.6 = 2.2, and each value moves 0.6 / 2.2 of the way to
+    # this morning's own.
+    w = morning(room=20.4, until=T(7, 30))
+    v = w.learned()
+    assert v[0] == 2.2 and w.measuring() is None, w.helper()
+    full = morning(room=19.0).learned()
+    assert full[0] == 2.6, full
+
+
+def test_the_middle_report_is_taken_70_percent_of_the_way():
+    # From 19.0 to 21.0, 70% of the way is 20.4: the middle report is the
+    # first one at or above it, after the first report.
+    seen = {}
+
+    def note(w):
+        m = w.measuring()
+        if m and len(m) == 9:
+            seen['m'] = m
+    w = house(room=19.0, alarm=T(7, 0), learned=LEARNED)
+    w.advance(T(7, 30), on_minute=note)
+    m = seen['m']
+    assert m[8] == 20.4 and m[7] > m[3], m
+
+
 def test_the_helper_stays_within_255_characters():
     # Mid warm-up from a cold room, with a morning plan, its day noted and
     # all three reports: with furthest points for two people away added, it
