@@ -33,27 +33,34 @@ def test_presses_on_two_buttons_are_not_a_double_press():
     assert 'on double' not in w.names() and 'off double' not in w.names()
 
 
-# Known limitation: in restart mode any trigger cancels the run in progress,
-# so a single press still waiting out its double press delay is dropped when
-# another button is used in that time. These tests pin the current behaviour
-# down so a fix shows up as a deliberate change.
+# Each press has its own run, so a single press waiting out its double press
+# delay still runs when another button or remote is used in that time.
 
-def test_known_limitation_another_button_during_the_delay_drops_the_waiting_press():
+def test_another_button_during_the_delay_leaves_the_waiting_press_to_run():
     w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
     w.press(button('office', 'on'), 1000)
     w.press(button('office', 'left'), 1200)
     w.run()
-    assert w.timeline() == [(1200, 'left press')]
+    assert w.timeline() == [(1200, 'left press'), (1500, 'on press')]
 
 
-def test_known_limitation_another_remote_during_the_delay_drops_the_waiting_press():
+def test_another_remote_during_the_delay_leaves_the_waiting_press_to_run():
     w = setup(remotes=('office', 'bedroom'), on_double_press_exposed=True,
               helper_double_press_delay=500)
     w.press(button('office', 'on'), 1000)
     w.press(button('bedroom', 'on'), 1200)
     w.run()
-    assert w.timeline() == [(1700, 'on press')]
-    assert w.calls[0].data['area'] == 'bedroom'
+    assert [(c.at, c.name, c.data['area']) for c in w.calls] == [
+        (1500, 'on press', 'office'), (1700, 'on press', 'bedroom')]
+
+
+def test_two_buttons_each_waiting_both_run():
+    w = setup(on_double_press_exposed=True, off_double_press_exposed=True,
+              helper_double_press_delay=500)
+    w.press(button('office', 'on'), 1000)
+    w.press(button('office', 'off'), 1200)
+    w.run()
+    assert w.timeline() == [(1500, 'on press'), (1700, 'off press')]
 
 
 def test_a_press_after_the_delay_leaves_the_earlier_press_alone():

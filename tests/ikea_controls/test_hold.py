@@ -67,3 +67,32 @@ def test_holding_one_remote_does_not_repeat_on_the_other():
     assert {c.data['area'] for c in w.calls} == {'bedroom'}
     assert w.timeline() == [(1000, 'on hold'), (1500, 'on hold'), (2000, 'on hold'),
                             (2200, 'on release')]
+
+
+def test_press_on_another_button_during_a_hold_runs():
+    w = setup(off_double_press_exposed=True, helper_double_press_delay=500,
+              helper_hold_delay=500)
+    w.hold(ON, 1000, 3000)
+    w.press(OFF, 2200)
+    w.run()
+    assert (2700, 'off press') in w.timeline()
+    assert [t for t, n in w.timeline() if n == 'on hold'] == [1000, 1500, 2000, 2500, 3000, 3500]
+
+
+def test_press_on_another_remote_during_a_hold_runs():
+    w = setup(remotes=('office', 'bedroom'), helper_hold_delay=500)
+    w.hold(ON, 1000, 3000)
+    w.press(button('bedroom', 'off'), 2200)
+    w.run()
+    assert (2200, 'off press') in w.timeline()
+
+
+def test_hold_starting_during_the_delay_drops_the_waiting_press():
+    # Holding the same button straight after a press is a new gesture, so the
+    # earlier press does not run once its delay is up.
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500,
+              helper_hold_delay=1000)
+    w.press(ON, 1000)
+    w.hold(ON, 1200, 600)
+    w.run()
+    assert w.timeline() == [(1200, 'on hold'), (1800, 'on release')]

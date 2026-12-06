@@ -343,11 +343,12 @@ blueprint:
               step: 10.0
               mode: slider
 
-# A new trigger cancels the run in progress. That is how a virtual double
-# press works: the first press waits out the double press delay, and a second
-# press within it cancels that wait and runs the double press action. It also
-# means a release is never dropped while a hold action is still running.
-mode: restart
+# Each trigger gets its own run, so using one button never cuts short a
+# single press still waiting on another. A virtual double press works by the
+# second press running the double press action at once, and the first press
+# then finding, once its wait is up, that its button has had a newer event.
+mode: parallel
+max: 20
 max_exceeded: silent
 
 triggers:
@@ -492,6 +493,9 @@ actions:
                   - alias: Wait in case a second press follows
                     delay:
                       milliseconds: "{{ double_press_delay[button] }}"
+                  - alias: Stop if the button has been pressed or held again since
+                    condition: template
+                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
                   - sequence: !input on_press_action
             else: !input on_press_action
       - alias: Off press, or the second press of a virtual double press
@@ -511,6 +515,9 @@ actions:
                   - alias: Wait in case a second press follows
                     delay:
                       milliseconds: "{{ double_press_delay[button] }}"
+                  - alias: Stop if the button has been pressed or held again since
+                    condition: template
+                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
                   - sequence: !input off_press_action
             else: !input off_press_action
       - alias: Left press, or the second press of a virtual double press
@@ -530,6 +537,9 @@ actions:
                   - alias: Wait in case a second press follows
                     delay:
                       milliseconds: "{{ double_press_delay[button] }}"
+                  - alias: Stop if the button has been pressed or held again since
+                    condition: template
+                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
                   - sequence: !input left_press_action
             else: !input left_press_action
       - alias: Right press, or the second press of a virtual double press
@@ -549,6 +559,9 @@ actions:
                   - alias: Wait in case a second press follows
                     delay:
                       milliseconds: "{{ double_press_delay[button] }}"
+                  - alias: Stop if the button has been pressed or held again since
+                    condition: template
+                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
                   - sequence: !input right_press_action
             else: !input right_press_action
 

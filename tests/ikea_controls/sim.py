@@ -1,8 +1,9 @@
 """A small simulator for the IKEA RODRET, SOMRIG, TRADFRI and STYRBAR controls blueprint.
 
 It loads the blueprint with a set of inputs, models just enough of Home
-Assistant (button event entities, the button triggers, restart mode, delays,
-and the template functions, conditions and actions the blueprint uses), and
+Assistant (button event entities, the button triggers, parallel and restart
+modes, delays, and the template functions, conditions and actions the
+blueprint uses), and
 replays button gestures on a clock that counts milliseconds.
 
 It is a test aid, not a Home Assistant emulator: only what the blueprint uses
@@ -146,22 +147,26 @@ class World:
         self.triggers = resolve(self.bp['triggers'], values)
         self.variables = resolve(self.bp['variables'], values)
         self.actions = resolve(self.bp['actions'], values)
-        assert self.bp['mode'] == 'restart', 'the simulator models restart mode only'
+        self.mode = self.bp['mode']
+        assert self.mode in ('parallel', 'restart'), f'mode {self.mode} is not modelled'
+        self.max_runs = self.bp.get('max', 10)
 
         self.env = Environment(undefined=StrictUndefined)
         self.env.globals.update(
             as_datetime=as_datetime,
             device_id=lambda e: self.entities[e][0],
             area_id=lambda e: self.entities[e][1],
+            states=lambda e: self.states[e]['state'],
         )
         self.now = 0
         self.states = {e: {'entity_id': e, 'state': 'unknown', 'attributes': {'event_type': None}}
                        for e in entities}
         self.calls: list[Call] = []
-        self.runs = 0
+        self.runs = 0           # runs started
+        self.dropped = 0        # triggers dropped because max runs were in progress
         self._queue = []
         self._seq = 0
-        self._run = None        # the run in progress, as a generator
+        self._active = {}       # run id -> the run, as a generator
         self._run_id = 0
         self._holds = {}        # (trigger index, entity) -> hold session id
 
@@ -189,16 +194,16 @@ class World:
     def run(self, until=None):
         """Play queued gestures and timers in time order, up to `until` if given.
 
-        At the same millisecond, a run waking from a delay goes before a
-        new event, and events go in the order they were queued.
+        At the same millisecond, runs waking from a delay go before a new
+        event, and events go in the order they were queued.
         """
         while self._queue and (until is None or self._queue[0][0] <= until):
             at, _, _, item = heapq.heappop(self._queue)
             self.now = at
             kind = item[0]
             if kind == 'wake':
-                if item[1] == self._run_id and self._run is not None:
-                    self._step()
+                if item[1] in self._active:
+                    self._step(item[1])
             elif kind == 'event':
                 self._handle_event(*item[1:])
             elif kind == 'hold_repeat':
@@ -263,19 +268,24 @@ class World:
         trig = self.triggers[index]
         trigger = {'id': trig['id'], 'idx': str(index), 'platform': trig['trigger'],
                    'entity_id': entity, 'from_state': from_state, 'to_state': to_state, **extra}
-        # Restart mode: a new trigger cancels the run in progress.
+        if self.mode == 'restart':
+            # A new trigger cancels the run in progress.
+            self._active.clear()
+        elif len(self._active) >= self.max_runs:
+            self.dropped += 1
+            return
         self._run_id += 1
         self.runs += 1
-        self._run = self._execute(trigger)
-        self._step()
+        self._active[self._run_id] = self._execute(trigger)
+        self._step(self._run_id)
 
-    def _step(self):
+    def _step(self, run_id):
         try:
-            wait = next(self._run)
+            wait = next(self._active[run_id])
         except StopIteration:
-            self._run = None
+            del self._active[run_id]
             return
-        self._push(self.now + wait, 0, ('wake', self._run_id))
+        self._push(self.now + wait, 0, ('wake', run_id))
 
     # --- Script execution -------------------------------------------------
 
@@ -294,7 +304,6 @@ class World:
         variables = {'trigger': trigger}
         for key, value in self.variables.items():
             variables[key] = self.render(value, variables)
-        self.last_variables = variables
         try:
             yield from self._sequence(self.actions, variables)
         except Stop:

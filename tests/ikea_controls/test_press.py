@@ -93,7 +93,9 @@ def test_press_after_a_hold_is_not_a_double_press():
 
 def test_a_third_quick_press_counts_as_another_double_press():
     # Each press is compared with the one before it, so a third press soon
-    # after a double press runs the double press action again.
+    # after a double press runs the double press action again. The old ZHA
+    # version treated it as a new first press, but telling the two apart
+    # needs a record of past presses, which the event entity does not keep.
     w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
     w.press(ON, 1000)
     w.press(ON, 1200)
@@ -115,3 +117,11 @@ def test_longer_press_counts_reported_by_the_remote_run_nothing():
     w.multi_press(ON, 1000, count=3)
     w.run()
     assert w.calls == []
+
+
+def test_a_fourth_quick_press_counts_as_another_double_press():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+    for at in (1000, 1200, 1400, 1600):
+        w.press(ON, at)
+    w.run()
+    assert w.timeline() == [(1200, 'on double'), (1400, 'on double'), (1600, 'on double')]

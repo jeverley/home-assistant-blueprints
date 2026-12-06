@@ -34,10 +34,11 @@ simulator never passes silently. The runner exits with 1 if any test failed.
     every interval until `long_press_end`, and never 30 seconds or more into
     the hold. A repeat due at the moment of release is not run.
   - `button.hold_ended` fires on `long_press_end`.
-  - Restart mode: every trigger cancels the run in progress. At the same
-    millisecond, a run waking from a delay goes before a new event.
+  - Parallel mode, where every trigger starts its own run up to the
+    blueprint's `max`, and restart mode, for testing older versions. At the
+    same millisecond, runs waking from a delay go before a new event.
   - The `choose`, `if`, `sequence`, `delay` and `condition` steps, and the
-    `as_datetime`, `device_id` and `area_id` template functions.
+    `as_datetime`, `device_id`, `area_id` and `states` template functions.
 
   Tests build an automation with `setup()`, where every action input records
   `"<button> <gesture>"` (for example `on double`) with the button entity,
@@ -45,16 +46,34 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   queue gestures with `press()`, `multi_press()` and `hold()`, call `run()`,
   and check `timeline()` or `calls`.
 - `test_press.py`: single presses, virtual double presses and their delays,
-  presses after a hold, and double presses reported by the remote.
-- `test_hold.py`: hold repeats, the max number of loops, release, and the
-  30 second limit.
+  presses after a hold, quick runs of three and four presses, and double
+  presses reported by the remote.
+- `test_hold.py`: hold repeats, the max number of loops, release, the
+  30 second limit, presses on other buttons during a hold, and a hold
+  straight after a press.
 - `test_remotes.py`: several remotes in one automation, and presses on
-  different buttons. Two `known_limitation` tests pin down that a single press
-  still waiting out its double press delay is dropped when another button or
-  remote is used in that time.
+  different buttons while a single press waits out its double press delay.
 - `test_structure.py`: every button and gesture has one trigger and one action
   option, every input is declared and used, and every input has a name,
   description and default.
+
+## Differences from the old ZHA/Z2M version
+
+The blueprint replaced one built on ZHA events and Zigbee2MQTT topics, in
+single mode. Side by side in a simulator on 6 December 2026, it behaves the
+same for single presses, double presses and hold repeats, and differs on
+purpose in these ways:
+
+- A press on another button or remote while a single press waits, or during
+  a hold, now runs as well, where the old version dropped it.
+- Left then right in quick succession on a STYRBAR are two presses, where the
+  old version took them as a double press of the first.
+- Holding left or right on a STYRBAR no longer also runs the on press action,
+  so the old **Decouple left/right hold** option is gone.
+- Holds stop repeating after 30 seconds, and there is a release action.
+- A third press soon after a double press runs the double press action again.
+  The old version treated it as a new first press, but telling the two apart
+  needs a record of past presses, which the button event entity does not keep.
 
 ## Writing tests
 

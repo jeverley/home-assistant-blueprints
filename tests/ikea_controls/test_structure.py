@@ -52,7 +52,9 @@ def test_every_input_has_a_name_description_and_default():
         assert 'default' in spec, key
 
 
-def test_restart_mode():
-    # The virtual double press relies on a second press cancelling the first
-    # press's wait.
-    assert load_blueprint()['mode'] == 'restart'
+def test_parallel_mode():
+    # Each press needs its own run, so one button's wait is never cut short
+    # by another button.
+    bp = load_blueprint()
+    assert bp['mode'] == 'parallel'
+    assert bp['max_exceeded'] == 'silent'
