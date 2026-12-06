@@ -161,6 +161,24 @@ def test_a_small_rise_counts_in_proportion():
     assert full[0] == 2.6, full
 
 
+def test_a_wobble_just_above_the_start_is_not_the_first_report():
+    # The reading wobbles 0.1 above the start a minute into the Timer, before
+    # the room warms: the first report is the first at least 0.2 above it.
+    seen = {}
+
+    def note(w):
+        m = w.measuring()
+        if w.now == T(6, 23) and m:
+            w.set_room(w.room['temp'] + 0.1)
+        if w.now == T(6, 24) and m:
+            w.set_room(w.room['temp'] - 0.1)
+        if m and len(m) == 9 and 'first' not in seen:
+            seen['first'] = m[3:5]
+    w = house(room=19.0, alarm=T(7, 0), learned=LEARNED)
+    w.advance(T(7, 30), on_minute=note)
+    assert seen['first'][1] == 19.2 and seen['first'][0] >= 8 * 60, seen
+
+
 def test_the_middle_report_is_taken_70_percent_of_the_way():
     # From 19.0 to 21.0, 70% of the way is 20.4: the middle report is the
     # first one at or above it, after the first report.

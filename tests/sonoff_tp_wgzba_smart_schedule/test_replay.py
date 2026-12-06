@@ -16,12 +16,12 @@ DATA = Path(__file__).resolve().parent / 'data' / 'mornings.csv'
 
 # (date, room): (learned before, learned after), on the current rules.
 EXPECTED = {
-    ('2026-11-07', 'upstairs'): ([3.36, 8.0, 60.0, 2.5], [3.69, 8.1, 58.4, 2.49]),
+    ('2026-11-07', 'upstairs'): ([3.36, 8.0, 60.0, 2.5], [3.69, 8.2, 57.0, 2.45]),
     ('2026-11-07', 'downstairs'): ([3.36, 6.0, 40.0, 4.0], [3.69, 6.4, 36.8, 3.61]),
-    ('2026-11-08', 'upstairs'): ([3.69, 8.1, 58.4, 2.49], [3.95, 7.3, 54.1, 2.48]),
+    ('2026-11-08', 'upstairs'): ([3.69, 8.2, 57.0, 2.45], [3.95, 7.9, 50.2, 2.36]),
     ('2026-11-08', 'downstairs'): ([3.69, 6.4, 36.8, 3.61], [3.95, 6.8, 46.5, 4.71]),
     # Peaked at 20.8, fell to 20.6 before the Timer ended: measured to the peak.
-    ('2026-11-09', 'upstairs'): ([3.95, 7.3, 54.1, 2.48], [4.16, 7.2, 46.3, 2.26]),
+    ('2026-11-09', 'upstairs'): ([3.95, 7.9, 50.2, 2.36], [4.16, 8.0, 42.7, 2.15]),
     ('2026-11-09', 'downstairs'): ([3.95, 6.8, 46.5, 4.71], [4.16, 6.9, 58.7, 5.5]),
 }
 
@@ -44,7 +44,10 @@ def replay(rows, learned):
     # The morning's start: our Timer raising the target, with the heating on.
     i = next(k for k, r in enumerate(rows) if r[2] == 'heating' and rows[k - 1][2] != 'heating')
     t0, room0, _, _ = rows[i]
-    j = next(k for k in range(i, len(rows)) if rows[k][3] > rows[i - 1][3])
+    # The target can be raised a moment before the heating starts, so compare
+    # with the lowest target just before.
+    base = min(r[3] for r in rows[max(0, i - 3):i] or [rows[i - 1]])
+    j = next(k for k in range(i, len(rows)) if rows[k][3] > base)
     target = rows[j][3]
     drop = next((r[0] for r in rows[j:] if r[3] < target), None)
     state = {'learn': {'v': learned, 'm': [int(t0.timestamp()), room0, target]}}
@@ -78,14 +81,15 @@ def test_real_mornings_learn_what_the_rules_say():
 
 # Each morning on its own, from no learned values: the morning's weight (its
 # rise, up to 1 C), dead time, response and headroom. Checked against an
-# independent fit of the reports (first report; the first report at or above
-# 70% of the way to the target, when it comes between; and the first report at
-# or above the target, or the highest report when the warm-up was cut short).
+# independent fit of the reports (the first report at least 0.2 above the
+# start; the first report at or above 70% of the way to the target, when it
+# comes between; and the first report at or above the target, or the highest
+# report when the warm-up was cut short).
 # With no report between, the headroom is the starting 3 C.
 EACH = {
-    ('2026-11-02', 'upstairs'): (0.7, 7.7, 46.3, 3.0),
+    ('2026-11-02', 'upstairs'): (0.7, 11.5, 32.2, 3.0),
     ('2026-11-02', 'downstairs'): (0.9, 7.1, 101.6, 8.0),
-    ('2026-11-03', 'upstairs'): (0.7, 7.6, 48.2, 3.0),
+    ('2026-11-03', 'upstairs'): (0.7, 5.7, 55.3, 3.0),
     ('2026-11-03', 'downstairs'): (0.6, 8.0, 27.3, 3.0),
     ('2026-11-04', 'upstairs'): (0.6, 10.9, 38.9, 3.0),
     ('2026-11-04', 'downstairs'): (0.6, 6.1, 42.7, 3.0),
@@ -93,17 +97,18 @@ EACH = {
     ('2026-11-05', 'downstairs'): (0.5, 3.7, 47.1, 3.0),
     ('2026-11-06', 'upstairs'): (1.0, 11.0, 25.9, 1.8),
     ('2026-11-06', 'downstairs'): (0.9, 4.4, 102.0, 7.95),
-    ('2026-11-07', 'upstairs'): (1.0, 8.3, 54.1, 2.45),
+    ('2026-11-07', 'upstairs'): (1.0, 8.7, 49.1, 2.3),
     ('2026-11-07', 'downstairs'): (1.0, 7.4, 28.4, 2.55),
-    ('2026-11-08', 'upstairs'): (1.0, 4.9, 41.3, 2.45),
+    ('2026-11-08', 'upstairs'): (1.0, 7.0, 30.3, 2.1),
     ('2026-11-08', 'downstairs'): (1.0, 7.8, 75.1, 7.95),
-    ('2026-11-09', 'upstairs'): (1.0, 6.7, 21.6, 1.55),
+    ('2026-11-09', 'upstairs'): (1.0, 8.2, 18.9, 1.5),
     ('2026-11-09', 'downstairs'): (1.0, 7.1, 97.0, 8.0),
     # 04:00 alarm, about 4 C outside: upstairs stalled at 19.9 with a 21 target.
     ('2026-11-10', 'upstairs'): (1.0, 2.7, 126.8, 3.0),
     ('2026-11-10', 'downstairs'): (0.9, 12.2, 6.8, 1.15),
+    # Downstairs on 11 November is not measured: its first report at least 0.2
+    # above the start was already the target.
     ('2026-11-11', 'upstairs'): (1.0, 3.0, 90.4, 3.0),
-    ('2026-11-11', 'downstairs'): (0.4, 11.2, 24.0, 3.0),
     ('2026-11-12', 'upstairs'): (0.8, 10.0, 66.1, 3.0),
     ('2026-11-12', 'downstairs'): (1.0, 7.9, 93.2, 8.0),
     # The automation was stuck: the thermostat's own period 2 started both rooms
@@ -115,7 +120,17 @@ EACH = {
     # About -1.5 C outside. With both rooms heating, upstairs fell back and
     # downstairs levelled off below its target until it dropped at 08:00.
     ('2026-11-14', 'upstairs'): (0.9, 4.8, 124.2, 3.0),
-    ('2026-11-14', 'downstairs'): (1.0, 8.9, 20.3, 2.05),
+    ('2026-11-14', 'downstairs'): (1.0, 7.7, 20.8, 2.05),
+    # Firmware 0x00001008, reporting every 0.1 C.
+    ('2026-12-01', 'downstairs'): (0.4, 7.0, 87.9, 8.0),
+    ('2026-12-01', 'upstairs'): (0.5, 9.3, 4.2, 0.55),
+    ('2026-12-02', 'upstairs'): (0.6, 6.4, 188.5, 7.95),
+    ('2026-12-03', 'downstairs'): (1.0, 4.6, 94.5, 8.0),
+    ('2026-12-03', 'upstairs'): (1.0, 4.1, 30.9, 1.75),
+    ('2026-12-04', 'downstairs'): (0.5, 8.4, 3.8, 0.6),
+    ('2026-12-04', 'upstairs'): (1.0, 7.5, 42.3, 2.0),
+    ('2026-12-06', 'downstairs'): (0.5, 6.9, 85.8, 8.0),
+    ('2026-12-06', 'upstairs'): (0.6, 3.4, 190.0, 7.95),
 }
 
 
