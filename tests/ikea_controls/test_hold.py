@@ -1,0 +1,69 @@
+"""Holds and releases."""
+from sim import button, setup
+
+ON = button('office', 'on')
+OFF = button('office', 'off')
+LEFT = button('office', 'left')
+
+
+def test_hold_repeats_every_interval_up_to_the_max_loops():
+    w = setup(helper_hold_delay=500, helper_max_loops=3)
+    w.hold(ON, 1000, 5000)
+    w.run()
+    assert w.timeline() == [(1000, 'on hold'), (1500, 'on hold'), (2000, 'on hold'),
+                            (6000, 'on release')]
+    assert [c.data['repeat'] for c in w.calls if c.name == 'on hold'] == [0, 1, 2]
+
+
+def test_release_stops_the_repeats():
+    w = setup(helper_hold_delay=500, helper_max_loops=20)
+    w.hold(OFF, 1000, 1200)
+    w.run()
+    assert w.timeline() == [(1000, 'off hold'), (1500, 'off hold'), (2000, 'off hold'),
+                            (2200, 'off release')]
+
+
+def test_short_hold_runs_the_hold_action_once_then_the_release():
+    # A 92 ms hold, as on the office switch's right button at 12:14:58.
+    w = setup()
+    w.hold(ON, 1000, 92)
+    w.run()
+    assert w.timeline() == [(1000, 'on hold'), (1092, 'on release')]
+
+
+def test_hold_stops_repeating_after_30_seconds():
+    w = setup(helper_hold_delay=1000, helper_max_loops=300)
+    w.hold(ON, 0, 40_000)
+    w.run()
+    holds = [c.at for c in w.calls if c.name == 'on hold']
+    assert holds == list(range(0, 30_000, 1000)), holds
+    assert w.calls[-1].name == 'on release' and w.calls[-1].at == 40_000
+
+
+def test_left_and_right_use_their_own_hold_interval_and_max_loops():
+    w = setup(helper_hold_delay=500, helper_max_loops=20,
+              helper_hold_left_right_delay=250, helper_max_left_right_loops=2)
+    w.hold(LEFT, 1000, 2000)
+    w.run()
+    w.hold(ON, 5000, 1100)
+    w.run()
+    assert w.timeline() == [(1000, 'left hold'), (1250, 'left hold'), (3000, 'left release'),
+                            (5000, 'on hold'), (5500, 'on hold'), (6000, 'on hold'),
+                            (6100, 'on release')]
+
+
+def test_hold_ending_on_a_repeat_runs_the_release_without_that_repeat():
+    # The repeat due at the moment the button is let go is not run.
+    w = setup(helper_hold_delay=500)
+    w.hold(ON, 1000, 1000)
+    w.run()
+    assert w.timeline() == [(1000, 'on hold'), (1500, 'on hold'), (2000, 'on release')]
+
+
+def test_holding_one_remote_does_not_repeat_on_the_other():
+    w = setup(remotes=('office', 'bedroom'), helper_hold_delay=500)
+    w.hold(button('bedroom', 'on'), 1000, 1200)
+    w.run()
+    assert {c.data['area'] for c in w.calls} == {'bedroom'}
+    assert w.timeline() == [(1000, 'on hold'), (1500, 'on hold'), (2000, 'on hold'),
+                            (2200, 'on release')]

@@ -23,3 +23,4 @@
 ## Blueprint notes
 Read a blueprint's notes before changing it:
 - Sonoff TP-WGZBA smart schedule: `tests/sonoff_tp_wgzba_smart_schedule/README.md`
+- IKEA RODRET, SOMRIG, TRADFRI and STYRBAR controls: `tests/ikea_controls/README.md`

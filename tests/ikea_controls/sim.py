@@ -1,0 +1,391 @@
+"""A small simulator for the IKEA RODRET, SOMRIG, TRADFRI and STYRBAR controls blueprint.
+
+It loads the blueprint with a set of inputs, models just enough of Home
+Assistant (button event entities, the button triggers, restart mode, delays,
+and the template functions, conditions and actions the blueprint uses), and
+replays button gestures on a clock that counts milliseconds.
+
+It is a test aid, not a Home Assistant emulator: only what the blueprint uses
+is modelled. The action inputs are given `test.record` steps, which note the
+time and their rendered data, so a test can check what ran and when.
+"""
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import heapq
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+from jinja2 import Environment, StrictUndefined
+
+REPO = Path(__file__).resolve().parents[2]
+BLUEPRINT = REPO / 'blueprints/automation/ikea_E1743-E2201-E2213-E2313_control-anything.yaml'
+EPOCH = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
+
+# Home Assistant ends every hold after this long, even if the button is still
+# held down.
+HOLD_LIMIT_MS = 30_000
+
+BUTTONS = ('on', 'off', 'left', 'right')
+GESTURES = ('press', 'double', 'hold', 'release')
+
+
+# --- Blueprint loading -------------------------------------------------------
+
+class Input(str):
+    pass
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+_Loader.add_constructor('!input', lambda loader, node: Input(node.value))
+
+
+def load_blueprint(path=None):
+    return yaml.load(Path(path or BLUEPRINT).read_text(), Loader=_Loader)
+
+
+def declared_inputs(bp):
+    """Every input the blueprint declares, with sections flattened."""
+    found = {}
+
+    def walk(inputs):
+        for key, spec in inputs.items():
+            if isinstance(spec, dict) and 'input' in spec and 'selector' not in spec:
+                walk(spec['input'])
+            else:
+                found[key] = spec or {}
+
+    walk(bp['blueprint']['input'])
+    return found
+
+
+def input_refs(obj):
+    """Every input name the blueprint body refers to with !input."""
+    if isinstance(obj, Input):
+        return {str(obj)}
+    if isinstance(obj, dict):
+        return set().union(*(input_refs(v) for v in obj.values())) if obj else set()
+    if isinstance(obj, list):
+        return set().union(*(input_refs(v) for v in obj)) if obj else set()
+    return set()
+
+
+def resolve(obj, inputs):
+    if isinstance(obj, Input):
+        return inputs[str(obj)]
+    if isinstance(obj, dict):
+        return {k: resolve(v, inputs) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [resolve(v, inputs) for v in obj]
+    return obj
+
+
+def recorder(name, **data):
+    """An action input that notes when it ran, under this name."""
+    return [{'action': 'test.record', 'data': {'name': name, **data}}]
+
+
+# --- Templates ---------------------------------------------------------------
+
+def native(text):
+    """Home Assistant renders templates to native types where it can."""
+    s = text.strip()
+    if s in ('True', 'False', 'None'):
+        return {'True': True, 'False': False, 'None': None}[s]
+    if s and (s[0] in '[{(\'"' or re.fullmatch(r'-?\d+(\.\d+)?', s)):
+        try:
+            return ast.literal_eval(s)
+        except (ValueError, SyntaxError):
+            return s
+    return s
+
+
+def as_datetime(value, default=None):
+    try:
+        return dt.datetime.fromisoformat(str(value))
+    except ValueError:
+        return default
+
+
+@dataclass
+class Call:
+    at: int
+    name: str
+    data: dict = field(default_factory=dict)
+
+
+class Stop(Exception):
+    """A condition step failed, which ends the run."""
+
+
+# --- The world ---------------------------------------------------------------
+
+class World:
+    """One automation built from the blueprint, and the remotes it listens to.
+
+    `entities` maps each button event entity to its (device, area). Gestures
+    are queued with press(), multi_press() and hold(), then run() plays
+    them in time order. Times are milliseconds from the start.
+    """
+
+    def __init__(self, inputs, entities, blueprint=None):
+        self.bp = load_blueprint(blueprint)
+        spec = declared_inputs(self.bp)
+        values = {k: v.get('default') for k, v in spec.items()}
+        unknown = set(inputs) - set(values)
+        assert not unknown, f'not inputs of the blueprint: {sorted(unknown)}'
+        values.update(inputs)
+        self.inputs = values
+        self.entities = entities
+        self.triggers = resolve(self.bp['triggers'], values)
+        self.variables = resolve(self.bp['variables'], values)
+        self.actions = resolve(self.bp['actions'], values)
+        assert self.bp['mode'] == 'restart', 'the simulator models restart mode only'
+
+        self.env = Environment(undefined=StrictUndefined)
+        self.env.globals.update(
+            as_datetime=as_datetime,
+            device_id=lambda e: self.entities[e][0],
+            area_id=lambda e: self.entities[e][1],
+        )
+        self.now = 0
+        self.states = {e: {'entity_id': e, 'state': 'unknown', 'attributes': {'event_type': None}}
+                       for e in entities}
+        self.calls: list[Call] = []
+        self.runs = 0
+        self._queue = []
+        self._seq = 0
+        self._run = None        # the run in progress, as a generator
+        self._run_id = 0
+        self._holds = {}        # (trigger index, entity) -> hold session id
+
+    # --- Gestures ---------------------------------------------------------
+
+    def press(self, entity, at):
+        """A short press, which the remote reports as it is released."""
+        self._event(entity, at, 'press_end')
+
+    def multi_press(self, entity, at, count=2):
+        """A double (or longer) press reported by the remote itself, as SOMRIG does."""
+        self._event(entity, at, 'multi_press', press_count=count)
+
+    def hold(self, entity, at, duration):
+        """Holding a button down for `duration` milliseconds, then letting go."""
+        self._event(entity, at, 'long_press_start')
+        self._event(entity, at + duration, 'long_press_end')
+
+    def _event(self, entity, at, event_type, **attributes):
+        assert entity in self.entities, f'unknown entity {entity}'
+        self._push(at, 1, ('event', entity, event_type, attributes))
+
+    # --- Running ----------------------------------------------------------
+
+    def run(self, until=None):
+        """Play queued gestures and timers in time order, up to `until` if given.
+
+        At the same millisecond, a run waking from a delay goes before a
+        new event, and events go in the order they were queued.
+        """
+        while self._queue and (until is None or self._queue[0][0] <= until):
+            at, _, _, item = heapq.heappop(self._queue)
+            self.now = at
+            kind = item[0]
+            if kind == 'wake':
+                if item[1] == self._run_id and self._run is not None:
+                    self._step()
+            elif kind == 'event':
+                self._handle_event(*item[1:])
+            elif kind == 'hold_repeat':
+                _, index, entity, session, count = item
+                if self._holds.get((index, entity)) == session:
+                    self._hold_repeat(index, entity, session, count)
+        if until is not None:
+            self.now = until
+        return self
+
+    def _push(self, at, order, item):
+        self._seq += 1
+        heapq.heappush(self._queue, (at, order, self._seq, item))
+
+    def _timestamp(self):
+        return (EPOCH + dt.timedelta(milliseconds=self.now)).isoformat(timespec='milliseconds')
+
+    def _handle_event(self, entity, event_type, attributes):
+        from_state = self.states[entity]
+        to_state = {'entity_id': entity, 'state': self._timestamp(),
+                    'attributes': {'event_type': event_type, **attributes}}
+        self.states[entity] = to_state
+        for index, trig in enumerate(self.triggers):
+            if entity not in trig['target']['entity_id']:
+                continue
+            platform = trig['trigger']
+            options = trig.get('options') or {}
+            fired = False
+            if platform == 'button.pressed':
+                if 'press_count' in options:
+                    fired = (event_type == 'multi_press'
+                             and attributes.get('press_count') == options['press_count'])
+                else:
+                    fired = event_type == 'press_end'
+            elif platform == 'button.held':
+                if event_type == 'long_press_start':
+                    session = (self.now, self._seq)
+                    self._holds[(index, entity)] = session
+                    self._fire(index, entity, from_state, to_state, repeat_count=0)
+                    self._schedule_repeat(index, entity, session, 1)
+                elif event_type == 'long_press_end':
+                    self._holds.pop((index, entity), None)
+            elif platform == 'button.hold_ended':
+                fired = event_type == 'long_press_end'
+            else:
+                raise NotImplementedError(f'trigger {platform}')
+            if fired:
+                self._fire(index, entity, from_state, to_state)
+
+    def _schedule_repeat(self, index, entity, session, count):
+        interval = duration_ms(self.triggers[index]['options']['interval'])
+        at = session[0] + count * interval
+        if at - session[0] < HOLD_LIMIT_MS:
+            self._push(at, 1, ('hold_repeat', index, entity, session, count))
+
+    def _hold_repeat(self, index, entity, session, count):
+        state = self.states[entity]
+        self._fire(index, entity, state, state, repeat_count=count)
+        self._schedule_repeat(index, entity, session, count + 1)
+
+    def _fire(self, index, entity, from_state, to_state, **extra):
+        trig = self.triggers[index]
+        trigger = {'id': trig['id'], 'idx': str(index), 'platform': trig['trigger'],
+                   'entity_id': entity, 'from_state': from_state, 'to_state': to_state, **extra}
+        # Restart mode: a new trigger cancels the run in progress.
+        self._run_id += 1
+        self.runs += 1
+        self._run = self._execute(trigger)
+        self._step()
+
+    def _step(self):
+        try:
+            wait = next(self._run)
+        except StopIteration:
+            self._run = None
+            return
+        self._push(self.now + wait, 0, ('wake', self._run_id))
+
+    # --- Script execution -------------------------------------------------
+
+    def render(self, value, variables):
+        if isinstance(value, str):
+            if '{{' in value or '{%' in value:
+                return native(self.env.from_string(value).render(**variables))
+            return value
+        if isinstance(value, dict):
+            return {k: self.render(v, variables) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.render(v, variables) for v in value]
+        return value
+
+    def _execute(self, trigger):
+        variables = {'trigger': trigger}
+        for key, value in self.variables.items():
+            variables[key] = self.render(value, variables)
+        self.last_variables = variables
+        try:
+            yield from self._sequence(self.actions, variables)
+        except Stop:
+            pass
+
+    def _sequence(self, steps, variables):
+        for step in steps or []:
+            yield from self._action(step, variables)
+
+    def _action(self, step, variables):
+        if step.get('enabled') is False:
+            return
+        if 'choose' in step:
+            for option in step['choose']:
+                if all(self._condition(c, variables) for c in option.get('conditions', [])):
+                    yield from self._sequence(option['sequence'], variables)
+                    return
+            yield from self._sequence(step.get('default'), variables)
+        elif 'if' in step:
+            branch = 'then' if all(self._condition(c, variables) for c in step['if']) else 'else'
+            yield from self._sequence(step.get(branch), variables)
+        elif 'sequence' in step:
+            yield from self._sequence(step['sequence'], variables)
+        elif 'delay' in step:
+            wait = duration_ms(self.render(step['delay'], variables))
+            if wait > 0:
+                yield wait
+        elif 'condition' in step:
+            if not self._condition(step, variables):
+                raise Stop
+        elif step.get('action') == 'test.record':
+            data = self.render(dict(step.get('data') or {}), variables)
+            self.calls.append(Call(self.now, data.pop('name'), data))
+        else:
+            raise NotImplementedError(f'step {step}')
+
+    def _condition(self, cond, variables):
+        kind = cond['condition']
+        if kind == 'trigger':
+            ids = cond['id'] if isinstance(cond['id'], list) else [cond['id']]
+            return variables['trigger']['id'] in ids
+        if kind == 'template':
+            result = self.render(cond['value_template'], variables)
+            return result is True or (isinstance(result, str) and result.lower() == 'true')
+        raise NotImplementedError(f'condition {kind}')
+
+    # --- Results ----------------------------------------------------------
+
+    def names(self):
+        return [c.name for c in self.calls]
+
+    def timeline(self):
+        return [(c.at, c.name) for c in self.calls]
+
+
+def duration_ms(value):
+    if isinstance(value, (int, float)):
+        return float(value) * 1000
+    if isinstance(value, dict):
+        return (float(value.get('hours', 0)) * 3_600_000 + float(value.get('minutes', 0)) * 60_000
+                + float(value.get('seconds', 0)) * 1000 + float(value.get('milliseconds', 0)))
+    raise NotImplementedError(f'duration {value!r}')
+
+
+# --- Test setup ----------------------------------------------------------------
+
+REMOTES = {
+    'office': ('device_office', 'office'),
+    'bedroom': ('device_bedroom', 'bedroom'),
+}
+
+
+def button(remote, name):
+    return f'event.{remote}_remote_{name}_button'
+
+
+def setup(remotes=('office',), **inputs):
+    """A World with every action input recording "<button> <gesture>".
+
+    Each record also notes the button entity, remote_device, remote_area and,
+    for holds, the repeat count. Other inputs are passed through, so a test
+    sets only what it is about.
+    """
+    entities = {button(r, b): REMOTES[r] for r in remotes for b in BUTTONS}
+    values = {f'{b}_buttons': [button(r, b) for r in remotes] for b in BUTTONS}
+    for b in BUTTONS:
+        for gesture, key in (('press', 'press'), ('double', 'double_press'),
+                             ('hold', 'hold'), ('release', 'release')):
+            extra = {'repeat': '{{ trigger.repeat_count }}'} if gesture == 'hold' else {}
+            values[f'{b}_{key}_action'] = recorder(
+                f'{b} {gesture}', entity='{{ trigger.entity_id }}',
+                device='{{ remote_device }}', area='{{ remote_area }}', **extra)
+    values.update(inputs)
+    return World(values, entities)
