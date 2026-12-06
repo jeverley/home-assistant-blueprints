@@ -519,7 +519,7 @@ class World:
                  areas=lambda: list(w.areas), area_entities=lambda a: list(w.areas.get(a, [])),
                  now=lambda: w.now, today_at=today_at, timedelta=dt.timedelta, as_datetime=as_dt,
                  as_timestamp=as_ts, as_timedelta=as_timedelta, float=fl, int=it, min=min, max=max,
-                 dict=dict, range=range, log=lambda v, base=math.e: math.log(float(v), base))
+                 dict=dict, range=range, e=math.e, log=lambda v, base=math.e: math.log(float(v), base))
         f = env.filters
         f.update(float=fl, int=it, as_datetime=as_dt, as_local=lambda d: d.astimezone(TZ), as_timestamp=as_ts,
                  timestamp_custom=ts_custom, from_json=from_json, to_json=lambda v: json.dumps(v, separators=(',', ':')),
