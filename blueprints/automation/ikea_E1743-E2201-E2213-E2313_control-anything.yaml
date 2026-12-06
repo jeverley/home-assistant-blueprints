@@ -1,0 +1,625 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.0
+  author: jeverley
+  domain: automation
+  name: IKEA RODRET, SOMRIG, TRADFRI and STYRBAR controls
+  source_url: https://raw.githubusercontent.com/jeverley/home-assistant-blueprints/refs/heads/main/blueprints/automation/ikea_E1743-E2201-E2213-E2313_control-anything.yaml
+  description: >
+    ## Control anything with IKEA RODRET, SOMRIG, TRADFRI and STYRBAR remotes
+
+
+    Runs actions when a remote's buttons are pressed, double pressed, held or
+    released after a hold, using the button triggers added in Home Assistant
+    2026.12. Inspired by damru's IKEA controls blueprint.
+
+
+    Each button is chosen by its button event entity, such as
+    `event.bedroom_remote_on_button`, so the automation keeps working if the
+    remote is re-paired or its device entry changes. Any remote whose
+    integration creates button event entities works, ZHA included. Zigbee2MQTT
+    does not create these entities by default.
+
+
+    Available controls:
+
+    - Press **on/off** (RODRET, TRADFRI, STYRBAR) or **1 dot/2 dots** (SOMRIG)
+
+    - Double press **on/off** or **1 dot/2 dots**
+
+    - Hold **on/off** or **1 dot/2 dots**, repeating every **Hold interval**
+
+    - Release **on/off** or **1 dot/2 dots** after a hold
+
+    - Press, double press, hold and release **left/right** (STYRBAR)
+
+
+    Actions can use `trigger.entity_id` for the button that was used,
+    `remote_device` for its device and `remote_area` for its area, so one
+    automation can serve remotes in several rooms.
+
+
+    Remotes that report each press separately, like RODRET, TRADFRI and
+    STYRBAR, need **Use a virtual double press** turned on for that button. A
+    single press on that button then waits for the **Double press delay**
+    before running, in case a second press follows.
+  input:
+    buttons_section:
+      name: Buttons
+      icon: mdi:remote
+      input:
+        on_buttons:
+          name: On / 1 dot buttons
+          description: >
+            The **on** (RODRET, TRADFRI, STYRBAR) or **1 dot** (SOMRIG) button
+            event entities to respond to, from one or more remotes.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: event
+                  device_class: button
+        off_buttons:
+          name: Off / 2 dots buttons
+          description: >
+            The **off** (RODRET, TRADFRI, STYRBAR) or **2 dots** (SOMRIG)
+            button event entities to respond to, from one or more remotes.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: event
+                  device_class: button
+        left_buttons:
+          name: Left buttons
+          description: >
+            The **left** (STYRBAR) button event entities to respond to, from
+            one or more remotes.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: event
+                  device_class: button
+        right_buttons:
+          name: Right buttons
+          description: >
+            The **right** (STYRBAR) button event entities to respond to, from
+            one or more remotes.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: event
+                  device_class: button
+
+    on_off_actions_section:
+      name: On / Off / Dot button actions
+      icon: mdi:light-switch
+      collapsed: true
+      input:
+        on_press_action:
+          name: Press "on / 1 dot" action
+          description: Runs when the **on** or **1 dot** button is **pressed**.
+          default: []
+          selector:
+            action: {}
+        off_press_action:
+          name: Press "off / 2 dots" action
+          description: Runs when the **off** or **2 dots** button is **pressed**.
+          default: []
+          selector:
+            action: {}
+        on_double_press_action:
+          name: Double press "on / 1 dot" action
+          description: >
+            Runs when the **on** or **1 dot** button is **pressed twice**.
+            RODRET, TRADFRI and STYRBAR also need **Use a virtual double press
+            "on"** turned on.
+          default: []
+          selector:
+            action: {}
+        off_double_press_action:
+          name: Double press "off / 2 dots" action
+          description: >
+            Runs when the **off** or **2 dots** button is **pressed twice**.
+            RODRET, TRADFRI and STYRBAR also need **Use a virtual double press
+            "off"** turned on.
+          default: []
+          selector:
+            action: {}
+        on_hold_action:
+          name: Hold "on / 1 dot" action
+          description: >
+            Runs when the **on** or **1 dot** button is **held**, then again
+            every **Hold interval** until it is released.
+          default: []
+          selector:
+            action: {}
+        off_hold_action:
+          name: Hold "off / 2 dots" action
+          description: >
+            Runs when the **off** or **2 dots** button is **held**, then again
+            every **Hold interval** until it is released.
+          default: []
+          selector:
+            action: {}
+        on_release_action:
+          name: Release "on / 1 dot" action
+          description: Runs when the **on** or **1 dot** button is **released after a hold**.
+          default: []
+          selector:
+            action: {}
+        off_release_action:
+          name: Release "off / 2 dots" action
+          description: Runs when the **off** or **2 dots** button is **released after a hold**.
+          default: []
+          selector:
+            action: {}
+        helper_hold_delay:
+          name: Hold interval
+          description: Time between repeats of the **Hold** actions.
+          default: 250
+          selector:
+            number:
+              unit_of_measurement: milliseconds
+              min: 100.0
+              max: 5000.0
+              step: 10.0
+              mode: slider
+        helper_max_loops:
+          name: Max number of loops
+          description: >
+            Most times the **Hold** actions run during one hold. Home Assistant
+            also ends every hold after 30 seconds.
+          default: 20
+          selector:
+            number:
+              min: 1.0
+              max: 300.0
+              step: 1.0
+              mode: slider
+
+    left_right_actions_section:
+      name: Left / Right button actions
+      icon: mdi:swap-horizontal
+      collapsed: true
+      input:
+        left_press_action:
+          name: Press "left" action
+          description: Runs when the **left** button is **pressed**.
+          default: []
+          selector:
+            action: {}
+        right_press_action:
+          name: Press "right" action
+          description: Runs when the **right** button is **pressed**.
+          default: []
+          selector:
+            action: {}
+        left_double_press_action:
+          name: Double press "left" action
+          description: >
+            Runs when the **left** button is **pressed twice**. Needs **Use a
+            virtual double press "left"** turned on.
+          default: []
+          selector:
+            action: {}
+        right_double_press_action:
+          name: Double press "right" action
+          description: >
+            Runs when the **right** button is **pressed twice**. Needs **Use a
+            virtual double press "right"** turned on.
+          default: []
+          selector:
+            action: {}
+        left_hold_action:
+          name: Hold "left" action
+          description: >
+            Runs when the **left** button is **held**, then again every **Hold
+            interval** until it is released.
+          default: []
+          selector:
+            action: {}
+        right_hold_action:
+          name: Hold "right" action
+          description: >
+            Runs when the **right** button is **held**, then again every
+            **Hold interval** until it is released.
+          default: []
+          selector:
+            action: {}
+        left_release_action:
+          name: Release "left" action
+          description: Runs when the **left** button is **released after a hold**.
+          default: []
+          selector:
+            action: {}
+        right_release_action:
+          name: Release "right" action
+          description: Runs when the **right** button is **released after a hold**.
+          default: []
+          selector:
+            action: {}
+        helper_hold_left_right_delay:
+          name: Hold interval
+          description: Time between repeats of the **Hold** actions.
+          default: 250
+          selector:
+            number:
+              unit_of_measurement: milliseconds
+              min: 100.0
+              max: 5000.0
+              step: 10.0
+              mode: slider
+        helper_max_left_right_loops:
+          name: Max number of loops
+          description: >
+            Most times the **Hold** actions run during one hold. Home Assistant
+            also ends every hold after 30 seconds.
+          default: 20
+          selector:
+            number:
+              min: 1.0
+              max: 300.0
+              step: 1.0
+              mode: slider
+
+    virtual_double_press_section:
+      name: Virtual double press (RODRET, TRADFRI, STYRBAR)
+      icon: mdi:gesture-double-tap
+      collapsed: true
+      input:
+        on_double_press_exposed:
+          name: Use a virtual double press "on"
+          description: >
+            Treats two presses of the **on** button within the **Double press
+            delay** as a double press. Turn this on if you set a **Double press
+            "on / 1 dot" action** for a remote that reports each press
+            separately. Leave it off for SOMRIG, which reports double presses
+            itself.
+          default: false
+          selector:
+            boolean: {}
+        off_double_press_exposed:
+          name: Use a virtual double press "off"
+          description: >
+            Treats two presses of the **off** button within the **Double press
+            delay** as a double press. Turn this on if you set a **Double press
+            "off / 2 dots" action** for a remote that reports each press
+            separately. Leave it off for SOMRIG, which reports double presses
+            itself.
+          default: false
+          selector:
+            boolean: {}
+        helper_double_press_delay:
+          name: Double press "on"/"off" delay
+          description: >
+            Longest time between two presses of the **on** or **off** button
+            for them to count as a double press. A single press waits this long
+            before running. Increase it if double presses are missed.
+          default: 250
+          selector:
+            number:
+              unit_of_measurement: milliseconds
+              min: 100.0
+              max: 5000.0
+              step: 10.0
+              mode: slider
+        left_double_press_exposed:
+          name: Use a virtual double press "left"
+          description: >
+            Treats two presses of the **left** button within the **Double press
+            delay** as a double press. Turn this on if you set a **Double press
+            "left" action**.
+          default: false
+          selector:
+            boolean: {}
+        right_double_press_exposed:
+          name: Use a virtual double press "right"
+          description: >
+            Treats two presses of the **right** button within the **Double
+            press delay** as a double press. Turn this on if you set a **Double
+            press "right" action**.
+          default: false
+          selector:
+            boolean: {}
+        helper_double_press_left_right_delay:
+          name: Double press "left"/"right" delay
+          description: >
+            Longest time between two presses of the **left** or **right**
+            button for them to count as a double press. A single press waits
+            this long before running. Increase it if double presses are missed.
+          default: 250
+          selector:
+            number:
+              unit_of_measurement: milliseconds
+              min: 100.0
+              max: 5000.0
+              step: 10.0
+              mode: slider
+
+# A new trigger cancels the run in progress. That is how a virtual double
+# press works: the first press waits out the double press delay, and a second
+# press within it cancels that wait and runs the double press action. It also
+# means a release is never dropped while a hold action is still running.
+mode: restart
+max_exceeded: silent
+
+triggers:
+  # Trigger ids are "<button>_<gesture>", which the variables below split.
+  - trigger: button.pressed
+    target:
+      entity_id: !input on_buttons
+    id: on_press
+  - trigger: button.pressed
+    target:
+      entity_id: !input off_buttons
+    id: off_press
+  - trigger: button.pressed
+    target:
+      entity_id: !input left_buttons
+    id: left_press
+  - trigger: button.pressed
+    target:
+      entity_id: !input right_buttons
+    id: right_press
+
+  # Only fires for remotes that report double presses themselves, like SOMRIG.
+  - trigger: button.pressed
+    target:
+      entity_id: !input on_buttons
+    options:
+      press_count: 2
+    id: on_double
+  - trigger: button.pressed
+    target:
+      entity_id: !input off_buttons
+    options:
+      press_count: 2
+    id: off_double
+  - trigger: button.pressed
+    target:
+      entity_id: !input left_buttons
+    options:
+      press_count: 2
+    id: left_double
+  - trigger: button.pressed
+    target:
+      entity_id: !input right_buttons
+    options:
+      press_count: 2
+    id: right_double
+
+  - trigger: button.held
+    target:
+      entity_id: !input on_buttons
+    options:
+      interval:
+        milliseconds: !input helper_hold_delay
+    id: on_hold
+  - trigger: button.held
+    target:
+      entity_id: !input off_buttons
+    options:
+      interval:
+        milliseconds: !input helper_hold_delay
+    id: off_hold
+  - trigger: button.held
+    target:
+      entity_id: !input left_buttons
+    options:
+      interval:
+        milliseconds: !input helper_hold_left_right_delay
+    id: left_hold
+  - trigger: button.held
+    target:
+      entity_id: !input right_buttons
+    options:
+      interval:
+        milliseconds: !input helper_hold_left_right_delay
+    id: right_hold
+
+  - trigger: button.hold_ended
+    target:
+      entity_id: !input on_buttons
+    id: on_release
+  - trigger: button.hold_ended
+    target:
+      entity_id: !input off_buttons
+    id: off_release
+  - trigger: button.hold_ended
+    target:
+      entity_id: !input left_buttons
+    id: left_release
+  - trigger: button.hold_ended
+    target:
+      entity_id: !input right_buttons
+    id: right_release
+
+variables:
+  # Keys are quoted because YAML would read a bare on or off as a boolean.
+  virtual_double_press:
+    "on": !input on_double_press_exposed
+    "off": !input off_double_press_exposed
+    "left": !input left_double_press_exposed
+    "right": !input right_double_press_exposed
+  double_press_delay:
+    "on": !input helper_double_press_delay
+    "off": !input helper_double_press_delay
+    "left": !input helper_double_press_left_right_delay
+    "right": !input helper_double_press_left_right_delay
+  max_loops:
+    "on": !input helper_max_loops
+    "off": !input helper_max_loops
+    "left": !input helper_max_left_right_loops
+    "right": !input helper_max_left_right_loops
+  button: "{{ trigger.id.split('_')[0] }}"
+  remote_device: "{{ device_id(trigger.entity_id) }}"
+  remote_area: "{{ area_id(trigger.entity_id) }}"
+  # The event entity's previous state is the time of its previous event, so a
+  # press that follows another press on the same button within the delay is
+  # the second half of a double press.
+  pressed_twice: >-
+    {% set previous = trigger.from_state if trigger.id.endswith('_press') else none %}
+    {% set previous_time = as_datetime(previous.state, none)
+       if previous and previous.attributes.event_type == 'press_end' else none %}
+    {% set this_time = as_datetime(trigger.to_state.state, none) if previous_time else none %}
+    {{ this_time is not none
+       and (this_time - previous_time).total_seconds() * 1000
+           <= double_press_delay[button] | float(0) }}
+
+actions:
+  - choose:
+      - alias: On press, or the second press of a virtual double press
+        conditions:
+          - condition: trigger
+            id: on_press
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ virtual_double_press[button] }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ pressed_twice }}"
+                then: !input on_double_press_action
+                else:
+                  - alias: Wait in case a second press follows
+                    delay:
+                      milliseconds: "{{ double_press_delay[button] }}"
+                  - sequence: !input on_press_action
+            else: !input on_press_action
+      - alias: Off press, or the second press of a virtual double press
+        conditions:
+          - condition: trigger
+            id: off_press
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ virtual_double_press[button] }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ pressed_twice }}"
+                then: !input off_double_press_action
+                else:
+                  - alias: Wait in case a second press follows
+                    delay:
+                      milliseconds: "{{ double_press_delay[button] }}"
+                  - sequence: !input off_press_action
+            else: !input off_press_action
+      - alias: Left press, or the second press of a virtual double press
+        conditions:
+          - condition: trigger
+            id: left_press
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ virtual_double_press[button] }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ pressed_twice }}"
+                then: !input left_double_press_action
+                else:
+                  - alias: Wait in case a second press follows
+                    delay:
+                      milliseconds: "{{ double_press_delay[button] }}"
+                  - sequence: !input left_press_action
+            else: !input left_press_action
+      - alias: Right press, or the second press of a virtual double press
+        conditions:
+          - condition: trigger
+            id: right_press
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ virtual_double_press[button] }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ pressed_twice }}"
+                then: !input right_double_press_action
+                else:
+                  - alias: Wait in case a second press follows
+                    delay:
+                      milliseconds: "{{ double_press_delay[button] }}"
+                  - sequence: !input right_press_action
+            else: !input right_press_action
+
+      - alias: On double press reported by the remote
+        conditions:
+          - condition: trigger
+            id: on_double
+        sequence: !input on_double_press_action
+      - alias: Off double press reported by the remote
+        conditions:
+          - condition: trigger
+            id: off_double
+        sequence: !input off_double_press_action
+      - alias: Left double press reported by the remote
+        conditions:
+          - condition: trigger
+            id: left_double
+        sequence: !input left_double_press_action
+      - alias: Right double press reported by the remote
+        conditions:
+          - condition: trigger
+            id: right_double
+        sequence: !input right_double_press_action
+
+      # repeat_count is 0 when the hold starts and rises by one each interval.
+      - alias: On hold, up to the max number of loops
+        conditions:
+          - condition: trigger
+            id: on_hold
+          - condition: template
+            value_template: "{{ trigger.repeat_count < max_loops[button] | int(0) }}"
+        sequence: !input on_hold_action
+      - alias: Off hold, up to the max number of loops
+        conditions:
+          - condition: trigger
+            id: off_hold
+          - condition: template
+            value_template: "{{ trigger.repeat_count < max_loops[button] | int(0) }}"
+        sequence: !input off_hold_action
+      - alias: Left hold, up to the max number of loops
+        conditions:
+          - condition: trigger
+            id: left_hold
+          - condition: template
+            value_template: "{{ trigger.repeat_count < max_loops[button] | int(0) }}"
+        sequence: !input left_hold_action
+      - alias: Right hold, up to the max number of loops
+        conditions:
+          - condition: trigger
+            id: right_hold
+          - condition: template
+            value_template: "{{ trigger.repeat_count < max_loops[button] | int(0) }}"
+        sequence: !input right_hold_action
+
+      - alias: On released after a hold
+        conditions:
+          - condition: trigger
+            id: on_release
+        sequence: !input on_release_action
+      - alias: Off released after a hold
+        conditions:
+          - condition: trigger
+            id: off_release
+        sequence: !input off_release_action
+      - alias: Left released after a hold
+        conditions:
+          - condition: trigger
+            id: left_release
+        sequence: !input left_release_action
+      - alias: Right released after a hold
+        conditions:
+          - condition: trigger
+            id: right_release
+        sequence: !input right_release_action

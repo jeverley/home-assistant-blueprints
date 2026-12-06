@@ -170,3 +170,16 @@ While nobody is home, someone heading home switches the thermostat to the pre-he
 ### Known issue
 
 On firmware 0x00001004 the thermostat setpoint can drop to 5 °C at 00:00 each night under the on-device schedule, even with a 16 °C period at 00:00. This is a firmware issue, also reported in [Koenkk/zigbee2mqtt#33317](https://github.com/Koenkk/zigbee2mqtt/issues/33317). Raising the Frost proof temperature might mitigate it, but this is unconfirmed and still to be tested.
+
+## IKEA RODRET, SOMRIG, TRADFRI and STYRBAR controls
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fjeverley%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fikea_E1743-E2201-E2213-E2313_control-anything.yaml)
+
+File: [`blueprints/automation/ikea_E1743-E2201-E2213-E2313_control-anything.yaml`](blueprints/automation/ikea_E1743-E2201-E2213-E2313_control-anything.yaml). Requires Home Assistant 2026.12.0 or later.
+
+Runs your own actions when an IKEA remote's buttons are pressed, double pressed, held or released after a hold. It covers the on and off (or 1 dot and 2 dots) buttons of RODRET, SOMRIG and TRADFRI remotes, plus the left and right buttons of STYRBAR. Inspired by [damru's IKEA controls blueprint](https://github.com/damru/ha-blueprints).
+
+- Pick each button by its button event entity, such as `event.bedroom_remote_on_button`. One automation can serve several remotes, and it keeps working if a remote is re-paired. ZHA creates these entities. Zigbee2MQTT does not by default.
+- Actions can use `remote_area` for the area of the remote that was used, so one automation can control the room each remote is in.
+- Remotes that report each press separately (RODRET, TRADFRI and STYRBAR) need **Use a virtual double press** turned on for a button before its double press action runs. A single press on that button then waits for its double press delay, in case a second press follows.
+- Hold actions repeat every **Hold interval** while the button is held, up to **Max number of loops** times. Home Assistant ends every hold after 30 seconds.
