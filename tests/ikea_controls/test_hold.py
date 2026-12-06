@@ -87,6 +87,18 @@ def test_press_on_another_remote_during_a_hold_runs():
     assert (2200, 'off press') in w.timeline()
 
 
+def test_slow_hold_repeats_leave_room_for_other_buttons():
+    # Every repeat is its own run, so a hold action slower than the interval
+    # piles up runs. A 3 s action every 100 ms keeps 25 running here, and the
+    # automation's limit must still leave room for a press on another button.
+    w = setup(helper_hold_delay=100, helper_max_loops=300, slow={'on hold': 3000})
+    w.hold(ON, 1000, 3000)
+    w.press(OFF, 3500)
+    w.run()
+    assert (3500, 'off press') in w.timeline()
+    assert w.dropped == 0
+
+
 def test_hold_starting_during_the_delay_drops_the_waiting_press():
     # Holding the same button straight after a press is a new gesture, so the
     # earlier press does not run once its delay is up.

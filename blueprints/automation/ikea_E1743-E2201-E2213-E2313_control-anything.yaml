@@ -345,9 +345,10 @@ blueprint:
               mode: slider
 
 # Each trigger gets its own run, so using one button never cuts short a
-# single press still waiting on another, or a hold on another button.
+# single press still waiting on another, or a hold on another button. Every
+# hold repeat is a run too, so the limit leaves room for slow hold actions.
 mode: parallel
-max: 20
+max: 50
 max_exceeded: silent
 
 triggers:
@@ -466,7 +467,8 @@ variables:
   # to a burst. The burst's first press waits for the second and runs the
   # double press, and any later quick presses are left unhandled. Each press
   # can judge this from its own gap, so no run has to keep listening while
-  # an action runs.
+  # an action runs. The waiting first press judges the gap the same way, so
+  # the two must stay in step.
   follows_quick_press: >-
     {% set previous = trigger.from_state if trigger.id.endswith('_press') else none %}
     {% set previous_time = as_datetime(previous.state, none)
@@ -491,9 +493,18 @@ actions:
               - alias: Stop if this press is part of a burst already handled
                 condition: template
                 value_template: "{{ not follows_quick_press }}"
+              - variables:
+                  # Home Assistant can handle the next event on the button
+                  # before this run reaches its wait, so note one that has
+                  # already arrived.
+                  early: &early >-
+                    {{ {'state': states(trigger.entity_id),
+                        'event_type': state_attr(trigger.entity_id, 'event_type')}
+                       if states(trigger.entity_id) != trigger.to_state.state else none }}
               # Home Assistant takes no template for a button or state
               # trigger's entity in a wait, so this waits for any change
-              # of the button's event entity instead.
+              # of the button's event entity instead. With an event already
+              # noted it only waits a moment.
               - alias: Wait in case a second press follows
                 wait_for_trigger:
                   - trigger: event
@@ -501,27 +512,34 @@ actions:
                     event_data:
                       entity_id: "{{ trigger.entity_id }}"
                 timeout:
-                  milliseconds: "{{ double_press_delay[button] }}"
+                  milliseconds: "{{ 1 if early is not none else double_press_delay[button] }}"
                 continue_on_timeout: true
               - variables:
-                  # What ended the wait: a press less than the delay after
-                  # this one ("double"), no press in time, a press that
-                  # starts a new burst, which its own run handles, or the
-                  # remote going unavailable ("single"), or another event,
-                  # such as a hold, which its own run handles ("other").
+                  # A press less than the delay after this one is a double
+                  # press. No event in time, or the remote going unavailable,
+                  # leaves a single press. A press at or after the delay
+                  # starts a new burst, which its own run handles, so this
+                  # one is a single press too. Any other event, such as a
+                  # hold, is handled by its own run ("other"). A change of
+                  # the entity's attributes alone keeps the time of this
+                  # press, so it is never taken for a second press. The gap
+                  # must be judged as in follows_quick_press.
                   heard: &heard >-
                     {% set t = wait.trigger %}
-                    {% set old = t.event.data.old_state if t else none %}
-                    {% set new = t.event.data.new_state if t else none %}
-                    {% set event_type = new.attributes.get('event_type') if new else none %}
-                    {% if event_type == 'press_end' %}
-                    {% set previous_time = as_datetime(old.state, none) if old else none %}
-                    {% set this_time = as_datetime(new.state, none) %}
-                    {{ 'double' if previous_time is not none and this_time is not none
-                       and (this_time - previous_time).total_seconds() * 1000
+                    {% set next = early if early is not none
+                       else {'state': t.event.data.new_state.state,
+                             'event_type': t.event.data.new_state.attributes.get('event_type')}
+                       if t and t.event.data.new_state else none %}
+                    {% if next is none %}single
+                    {% elif next.event_type == 'press_end' %}
+                    {% set this_time = as_datetime(trigger.to_state.state, none) %}
+                    {% set next_time = as_datetime(next.state, none) %}
+                    {{ 'double' if this_time is not none and next_time is not none
+                       and next_time > this_time
+                       and (next_time - this_time).total_seconds() * 1000
                            < double_press_delay[button] | float(0)
                        else 'single' }}
-                    {% elif event_type %}other
+                    {% elif next.event_type %}other
                     {% else %}single
                     {% endif %}
               - choose:
@@ -548,6 +566,8 @@ actions:
               - alias: Stop if this press is part of a burst already handled
                 condition: template
                 value_template: "{{ not follows_quick_press }}"
+              - variables:
+                  early: *early
               - alias: Wait in case a second press follows
                 wait_for_trigger:
                   - trigger: event
@@ -555,7 +575,7 @@ actions:
                     event_data:
                       entity_id: "{{ trigger.entity_id }}"
                 timeout:
-                  milliseconds: "{{ double_press_delay[button] }}"
+                  milliseconds: "{{ 1 if early is not none else double_press_delay[button] }}"
                 continue_on_timeout: true
               - variables:
                   heard: *heard
@@ -583,6 +603,8 @@ actions:
               - alias: Stop if this press is part of a burst already handled
                 condition: template
                 value_template: "{{ not follows_quick_press }}"
+              - variables:
+                  early: *early
               - alias: Wait in case a second press follows
                 wait_for_trigger:
                   - trigger: event
@@ -590,7 +612,7 @@ actions:
                     event_data:
                       entity_id: "{{ trigger.entity_id }}"
                 timeout:
-                  milliseconds: "{{ double_press_delay[button] }}"
+                  milliseconds: "{{ 1 if early is not none else double_press_delay[button] }}"
                 continue_on_timeout: true
               - variables:
                   heard: *heard
@@ -618,6 +640,8 @@ actions:
               - alias: Stop if this press is part of a burst already handled
                 condition: template
                 value_template: "{{ not follows_quick_press }}"
+              - variables:
+                  early: *early
               - alias: Wait in case a second press follows
                 wait_for_trigger:
                   - trigger: event
@@ -625,7 +649,7 @@ actions:
                     event_data:
                       entity_id: "{{ trigger.entity_id }}"
                 timeout:
-                  milliseconds: "{{ double_press_delay[button] }}"
+                  milliseconds: "{{ 1 if early is not none else double_press_delay[button] }}"
                 continue_on_timeout: true
               - variables:
                   heard: *heard

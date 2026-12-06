@@ -143,7 +143,7 @@ class World:
     them in time order. Times are milliseconds from the start.
     """
 
-    def __init__(self, inputs, entities, blueprint=None, wakes_first=True):
+    def __init__(self, inputs, entities, blueprint=None, wakes_first=True, start_lag=0):
         self.bp = load_blueprint(blueprint)
         spec = declared_inputs(self.bp)
         values = {k: v.get('default') for k, v in spec.items()}
@@ -161,6 +161,9 @@ class World:
         # Which goes first when a run's delay or wait ends on the same
         # millisecond as an event. Home Assistant can do either.
         self._wake_order, self._event_order = (0, 1) if wakes_first else (1, 0)
+        # How long a run takes to get going after its trigger, as when Home
+        # Assistant is busy, so events can arrive before the run's first step.
+        self.start_lag = start_lag
 
         self.env = Environment(undefined=StrictUndefined)
         self.env.globals.update(
@@ -168,6 +171,7 @@ class World:
             device_id=lambda e: self.entities[e][0],
             area_id=lambda e: self.entities[e][1],
             states=lambda e: self.states[e]['state'],
+            state_attr=lambda e, name: self.states[e]['attributes'].get(name),
         )
         self.now = 0
         self.states = {e: {'entity_id': e, 'state': 'unknown', 'attributes': {'event_type': None}}
@@ -202,6 +206,10 @@ class World:
         """The remote dropping off the network, which fires no button trigger."""
         self._event(entity, at, None)
 
+    def rename(self, entity, at):
+        """Renaming the entity, which changes its attributes but not its state."""
+        self._push(at, self._event_order, ('rename', entity))
+
     def _event(self, entity, at, event_type, **attributes):
         assert entity in self.entities, f'unknown entity {entity}'
         self._push(at, self._event_order, ('event', entity, event_type, attributes))
@@ -226,6 +234,8 @@ class World:
                     self._step(run_id)
             elif kind == 'event':
                 self._handle_event(*item[1:])
+            elif kind == 'rename':
+                self._rename(item[1])
             elif kind == 'hold_repeat':
                 _, index, entity, session, count = item
                 if self._holds.get((index, entity)) == session:
@@ -251,17 +261,7 @@ class World:
         self.states[entity] = to_state
         # Runs waiting in wait_for_trigger hear the event as well as the
         # automation's own triggers.
-        for run_id, triggers in list(self._waits.items()):
-            for index, trig in enumerate(triggers):
-                if self._wait_matches(trig, entity):
-                    del self._waits[run_id]
-                    self._step(run_id, {'trigger': {
-                        'id': trig.get('id', str(index)), 'idx': str(index),
-                        'platform': 'event', 'event': {
-                            'event_type': 'state_changed',
-                            'data': {'entity_id': entity, 'old_state': from_state,
-                                     'new_state': to_state}}}})
-                    break
+        self._notify_waits(entity, from_state, to_state)
         for index, trig in enumerate(self.triggers):
             if entity not in trig['target']['entity_id']:
                 continue
@@ -288,6 +288,28 @@ class World:
                 raise NotImplementedError(f'trigger {platform}')
             if fired:
                 self._fire(index, entity, from_state, to_state)
+
+    def _rename(self, entity):
+        from_state = self.states[entity]
+        to_state = {**from_state, 'attributes': {**from_state['attributes'],
+                                                 'friendly_name': 'Renamed'}}
+        self.states[entity] = to_state
+        # A state_changed event with the same state, which no button trigger
+        # fires on but a wait for any change of the entity hears.
+        self._notify_waits(entity, from_state, to_state)
+
+    def _notify_waits(self, entity, from_state, to_state):
+        for run_id, triggers in list(self._waits.items()):
+            for index, trig in enumerate(triggers):
+                if self._wait_matches(trig, entity):
+                    del self._waits[run_id]
+                    self._step(run_id, {'trigger': {
+                        'id': trig.get('id', str(index)), 'idx': str(index),
+                        'platform': 'event', 'event': {
+                            'event_type': 'state_changed',
+                            'data': {'entity_id': entity, 'old_state': from_state,
+                                     'new_state': to_state}}}})
+                    break
 
     @staticmethod
     def _wait_matches(trig, entity):
@@ -355,6 +377,8 @@ class World:
         variables = {'trigger': trigger}
         for key, value in self.variables.items():
             variables[key] = self.render(value, variables)
+        if self.start_lag:
+            yield ('delay', self.start_lag)
         try:
             yield from self._sequence(self.actions, variables)
         except Stop:
@@ -463,7 +487,7 @@ def button(remote, name):
     return f'event.{remote}_remote_{name}_button'
 
 
-def setup(remotes=('office',), wakes_first=True, slow=None, **inputs):
+def setup(remotes=('office',), wakes_first=True, slow=None, start_lag=0, **inputs):
     """A World with every action input recording "<button> <gesture>".
 
     Each record also notes the button entity, remote_device, remote_area and,
@@ -483,4 +507,4 @@ def setup(remotes=('office',), wakes_first=True, slow=None, **inputs):
                 device='{{ remote_device }}', area='{{ remote_area }}', **extra)
     assert not slow, f'no such action: {sorted(slow)}'
     values.update(inputs)
-    return World(values, entities, wakes_first=wakes_first)
+    return World(values, entities, wakes_first=wakes_first, start_lag=start_lag)

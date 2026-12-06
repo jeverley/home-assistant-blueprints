@@ -231,3 +231,37 @@ def test_press_after_the_remote_was_unavailable_is_not_a_double_press():
     w.press(ON, 1100)
     w.run()
     assert w.timeline() == [(1600, 'on press')]
+
+
+def test_a_second_press_before_the_first_starts_waiting_is_a_double_press():
+    # When Home Assistant is busy, or the network delivers two presses
+    # together, the second can land before the first press's run reaches its
+    # wait. The first press notes it and runs the double press straight away.
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500, start_lag=50)
+    w.press(ON, 1000)
+    w.press(ON, 1020)
+    w.run()
+    assert w.timeline() == [(1051, 'on double')]
+
+
+def test_a_new_burst_before_the_first_starts_waiting_leaves_a_single_press():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500, start_lag=600)
+    w.press(ON, 1000)
+    w.press(ON, 1550)
+    w.run()
+    assert w.timeline() == [(1601, 'on press'), (2650, 'on press')]
+
+
+def test_a_single_press_still_waits_when_its_run_starts_late():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500, start_lag=50)
+    w.press(ON, 1000)
+    w.run()
+    assert w.timeline() == [(1550, 'on press')]
+
+
+def test_renaming_the_button_during_the_delay_is_not_a_double_press():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+    w.press(ON, 1000)
+    w.rename(ON, 1100)
+    w.run()
+    assert w.names() == ['on press']
