@@ -91,14 +91,14 @@ def test_press_after_a_hold_is_not_a_double_press():
     assert w.timeline() == [(1000, 'on hold'), (1300, 'on release'), (2000, 'on press')]
 
 
-def test_a_third_quick_press_starts_a_new_pair():
-    # As in the old ZHA version, a press after a double press is a new first
-    # press, which runs once the delay passes with no fourth press.
+def test_a_third_quick_press_is_left_unhandled():
+    # Three quick presses are a triple press, which has no action, so only
+    # the double press runs rather than a second double press or a press.
     w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
     for at in (1000, 1200, 1400):
         w.press(ON, at)
     w.run()
-    assert w.timeline() == [(1200, 'on double'), (1900, 'on press')]
+    assert w.timeline() == [(1200, 'on double')]
 
 
 def test_double_press_reported_by_the_remote_runs_straight_away():
@@ -116,35 +116,23 @@ def test_longer_press_counts_reported_by_the_remote_run_nothing():
     assert w.calls == []
 
 
-def test_four_quick_presses_are_two_double_presses():
-    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
-    for at in (1000, 1200, 1400, 1600):
-        w.press(ON, at)
-    w.run()
-    assert w.timeline() == [(1200, 'on double'), (1600, 'on double')]
-
-
-def test_five_and_six_quick_presses_pair_up_in_order():
-    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
-    for at in (1000, 1200, 1400, 1600, 1800):
-        w.press(ON, at)
-    w.run()
-    assert w.timeline() == [(1200, 'on double'), (1600, 'on double'), (2300, 'on press')]
-    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
-    for at in (1000, 1200, 1400, 1600, 1800, 2000):
-        w.press(ON, at)
-    w.run()
-    assert w.timeline() == [(1200, 'on double'), (1600, 'on double'), (2000, 'on double')]
+def test_more_quick_presses_run_only_one_double_press():
+    for count in (4, 5, 6):
+        w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+        for at in range(1000, 1000 + 200 * count, 200):
+            w.press(ON, at)
+        w.run()
+        assert w.timeline() == [(1200, 'on double')], count
 
 
 def test_a_burst_keeps_going_while_each_gap_is_inside_the_delay():
     # The window restarts at every press, so presses 400 ms apart stay in one
     # burst even though the whole burst lasts longer than the delay.
     w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
-    for at in (1000, 1400, 1800):
+    for at in (1000, 1400, 1800, 2200):
         w.press(ON, at)
     w.run()
-    assert w.timeline() == [(1400, 'on double'), (2300, 'on press')]
+    assert w.timeline() == [(1400, 'on double')]
 
 
 def test_a_gap_past_the_delay_ends_the_burst():
@@ -158,8 +146,8 @@ def test_a_gap_past_the_delay_ends_the_burst():
 
 
 def test_a_press_exactly_on_the_delay_starts_a_new_burst_and_runs_once():
-    # Whether the listener's wait runs out first or hears the press first, a
-    # press landing on that millisecond is a first press of its own, and the
+    # Whether the first press's wait runs out first or hears the press first,
+    # a press landing on that millisecond is a first press of its own, and the
     # press before it runs as a single press.
     for wakes_first in (True, False):
         w = setup(wakes_first=wakes_first, on_double_press_exposed=True,
@@ -170,7 +158,7 @@ def test_a_press_exactly_on_the_delay_starts_a_new_burst_and_runs_once():
         assert w.timeline() == [(1500, 'on press'), (2000, 'on press')], wakes_first
 
 
-def test_a_press_exactly_on_the_delay_after_a_double_press_runs_once():
+def test_a_press_exactly_on_the_delay_after_a_double_press_starts_a_new_burst():
     for wakes_first in (True, False):
         w = setup(wakes_first=wakes_first, on_double_press_exposed=True,
                   helper_double_press_delay=500)
@@ -189,4 +177,57 @@ def test_two_buttons_in_bursts_at_once_do_not_interfere():
     for at in (1100, 1300):
         w.press(button('office', 'off'), at)
     w.run()
-    assert w.timeline() == [(1200, 'on double'), (1300, 'off double'), (1900, 'on press')]
+    assert w.timeline() == [(1200, 'on double'), (1300, 'off double')]
+
+
+def test_a_double_press_after_a_pause_runs_again():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+    for at in (1000, 1200, 1700, 1900):
+        w.press(ON, at)
+    w.run()
+    assert w.timeline() == [(1200, 'on double'), (1900, 'on double')]
+
+
+def test_a_slow_double_press_never_lets_a_later_quick_press_run():
+    # A blind's set position call kept the double press running for about
+    # 1.35 s on the office switch on 6 December 2026, and the burst listener
+    # this replaced lost presses that came in meanwhile. Each press now
+    # decides from its own gap, so nothing has to be listening.
+    for count in (3, 4, 6):
+        w = setup(on_double_press_exposed=True, helper_double_press_delay=500,
+                  slow={'on double': 1350})
+        for at in range(1000, 1000 + 200 * count, 200):
+            w.press(ON, at)
+        w.run()
+        assert w.timeline() == [(1200, 'on double')], count
+
+
+def test_a_slow_double_press_still_lets_the_next_burst_run():
+    # Presses at 340 ms and 420 ms gaps, the third 1.6 s after the second, as
+    # in the office switch traces at 17:07:50 on 6 December 2026, with the
+    # 500 ms delay.
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500,
+              slow={'on double': 1350, 'on press': 1350})
+    w.press(ON, 1000)
+    w.press(ON, 1340)
+    w.press(ON, 2940)
+    w.press(ON, 3360)
+    w.press(ON, 5500)
+    w.run()
+    assert w.timeline() == [(1340, 'on double'), (3360, 'on double'), (6000, 'on press')]
+
+
+def test_remote_going_unavailable_during_the_delay_still_runs_the_press():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+    w.press(ON, 1000)
+    w.unavailable(ON, 1100)
+    w.run()
+    assert w.timeline() == [(1100, 'on press')]
+
+
+def test_press_after_the_remote_was_unavailable_is_not_a_double_press():
+    w = setup(on_double_press_exposed=True, helper_double_press_delay=500)
+    w.unavailable(ON, 1000)
+    w.press(ON, 1100)
+    w.run()
+    assert w.timeline() == [(1600, 'on press')]

@@ -110,7 +110,7 @@ def test_hold_after_a_double_press_ends_the_burst():
                             (2600, 'on press')]
 
 
-def test_hold_after_three_presses_drops_the_pending_press():
+def test_hold_after_three_quick_presses_runs_only_the_double_press_and_hold():
     w = setup(on_double_press_exposed=True, helper_double_press_delay=500,
               helper_hold_delay=1000)
     for at in (1000, 1200, 1400):

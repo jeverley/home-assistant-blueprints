@@ -87,9 +87,17 @@ def resolve(obj, inputs):
     return obj
 
 
-def recorder(name, **data):
-    """An action input that notes when it ran, under this name."""
-    return [{'action': 'test.record', 'data': {'name': name, **data}}]
+def recorder(name, duration=0, **data):
+    """An action input that notes when it ran, under this name.
+
+    With a `duration` in milliseconds the action then takes that long to
+    finish, as a service call does when Home Assistant waits for a device,
+    such as a blind, to respond.
+    """
+    step = {'action': 'test.record', 'data': {'name': name, **data}}
+    if duration:
+        step['duration'] = duration
+    return [step]
 
 
 # --- Templates ---------------------------------------------------------------
@@ -190,6 +198,10 @@ class World:
         self._event(entity, at, 'long_press_start')
         self._event(entity, at + duration, 'long_press_end')
 
+    def unavailable(self, entity, at):
+        """The remote dropping off the network, which fires no button trigger."""
+        self._event(entity, at, None)
+
     def _event(self, entity, at, event_type, **attributes):
         assert entity in self.entities, f'unknown entity {entity}'
         self._push(at, self._event_order, ('event', entity, event_type, attributes))
@@ -231,8 +243,11 @@ class World:
 
     def _handle_event(self, entity, event_type, attributes):
         from_state = self.states[entity]
-        to_state = {'entity_id': entity, 'state': self._timestamp(),
-                    'attributes': {'event_type': event_type, **attributes}}
+        if event_type is None:
+            to_state = {'entity_id': entity, 'state': 'unavailable', 'attributes': {}}
+        else:
+            to_state = {'entity_id': entity, 'state': self._timestamp(),
+                        'attributes': {'event_type': event_type, **attributes}}
         self.states[entity] = to_state
         # Runs waiting in wait_for_trigger hear the event as well as the
         # automation's own triggers.
@@ -401,6 +416,8 @@ class World:
         elif step.get('action') == 'test.record':
             data = self.render(dict(step.get('data') or {}), variables)
             self.calls.append(Call(self.now, data.pop('name'), data))
+            if step.get('duration'):
+                yield ('delay', step['duration'])
         else:
             raise NotImplementedError(f'step {step}')
 
@@ -446,13 +463,15 @@ def button(remote, name):
     return f'event.{remote}_remote_{name}_button'
 
 
-def setup(remotes=('office',), wakes_first=True, **inputs):
+def setup(remotes=('office',), wakes_first=True, slow=None, **inputs):
     """A World with every action input recording "<button> <gesture>".
 
     Each record also notes the button entity, remote_device, remote_area and,
-    for holds, the repeat count. Other inputs are passed through, so a test
-    sets only what it is about.
+    for holds, the repeat count. `slow` maps some of these names to how many
+    milliseconds that action takes to finish. Other inputs are passed through,
+    so a test sets only what it is about.
     """
+    slow = dict(slow or {})
     entities = {button(r, b): REMOTES[r] for r in remotes for b in BUTTONS}
     values = {f'{b}_buttons': [button(r, b) for r in remotes] for b in BUTTONS}
     for b in BUTTONS:
@@ -460,7 +479,8 @@ def setup(remotes=('office',), wakes_first=True, **inputs):
                              ('hold', 'hold'), ('release', 'release')):
             extra = {'repeat': '{{ trigger.repeat_count }}'} if gesture == 'hold' else {}
             values[f'{b}_{key}_action'] = recorder(
-                f'{b} {gesture}', entity='{{ trigger.entity_id }}',
+                f'{b} {gesture}', duration=slow.pop(f'{b} {gesture}', 0), entity='{{ trigger.entity_id }}',
                 device='{{ remote_device }}', area='{{ remote_area }}', **extra)
+    assert not slow, f'no such action: {sorted(slow)}'
     values.update(inputs)
     return World(values, entities, wakes_first=wakes_first)

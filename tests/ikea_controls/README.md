@@ -34,6 +34,8 @@ simulator never passes silently. The runner exits with 1 if any test failed.
     every interval until `long_press_end`, and never 30 seconds or more into
     the hold. A repeat due at the moment of release is not run.
   - `button.hold_ended` fires on `long_press_end`.
+  - Remotes going unavailable, which fires no button trigger, and actions
+    that take a while to finish, such as a call that waits for a blind.
   - Parallel mode, where every trigger starts its own run up to the
     blueprint's `max`, and restart mode, for testing older versions. When a
     run's delay or wait ends on the same millisecond as an event, the run goes
@@ -48,12 +50,13 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   Tests build an automation with `setup()`, where every action input records
   `"<button> <gesture>"` (for example `on double`) with the button entity,
   `remote_device`, `remote_area` and, for holds, the repeat count. They then
-  queue gestures with `press()`, `multi_press()` and `hold()`, call `run()`,
-  and check `timeline()` or `calls`.
+  queue gestures with `press()`, `multi_press()`, `hold()` and
+  `unavailable()`, call `run()`, and check `timeline()` or `calls`.
+  `setup(slow={'on double': 1350})` makes that action take 1350 ms.
 - `test_press.py`: single presses, virtual double presses and their delays,
-  bursts of three to six presses, where a burst ends, a press exactly on the
-  delay in either order, presses after a hold, and double presses reported by
-  the remote.
+  bursts of three to six presses with quick and slow actions, where a burst
+  ends, a press exactly on the delay in either order, presses after a hold or
+  with the remote unavailable, and double presses reported by the remote.
 - `test_hold.py`: hold repeats, the max number of loops, release, the
   30 second limit, presses on other buttons during a hold, and a hold
   straight after a press or partway through a burst.
@@ -67,10 +70,13 @@ simulator never passes silently. The runner exits with 1 if any test failed.
 
 The blueprint replaced one built on ZHA events and Zigbee2MQTT topics, in
 single mode. Side by side in a simulator on 6 December 2026, it behaves the
-same for single presses, double presses, bursts of three or more presses
-(paired off in order, with an odd last press run as a single press) and hold
-repeats, and differs on purpose in these ways:
+same for single presses, double presses and hold repeats, and differs on
+purpose in these ways:
 
+- Three or more quick presses run the double press once and leave the rest
+  unhandled. The old version ran the double press for the second press, then
+  started counting again, so three ran a double then a single press and four
+  ran two doubles.
 - A press on another button or remote while a single press waits, or during
   a hold, now runs as well, where the old version dropped it.
 - Left then right in quick succession on a STYRBAR are two presses, where the
