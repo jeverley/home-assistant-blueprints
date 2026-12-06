@@ -184,6 +184,6 @@ Runs your own actions when an IKEA remote's buttons are pressed, double pressed,
 - Remotes that report each press separately (RODRET, TRADFRI and STYRBAR) need **Use a virtual double press** turned on for a button before its double press action runs. A single press on that button then waits for its double press delay, in case a second press follows.
 - Hold actions repeat every **Hold interval** while the button is held, up to **Max number of loops** times. Home Assistant ends every hold after 30 seconds.
 - Each press runs on its own, so pressing another button or remote while a single press waits, or during a hold, does not cancel it.
-- A third quick press after a double press runs the double press action again.
+- Quick presses pair off in order: three run the double press action then the press action, and four run the double press action twice.
 
 Tests: [`tests/ikea_controls`](tests/ikea_controls/README.md).

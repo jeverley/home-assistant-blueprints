@@ -122,7 +122,7 @@ class Call:
 
 
 class Stop(Exception):
-    """A condition step failed, which ends the run."""
+    """A condition step failed, or a stop step ran, which ends the run."""
 
 
 # --- The world ---------------------------------------------------------------
@@ -135,7 +135,7 @@ class World:
     them in time order. Times are milliseconds from the start.
     """
 
-    def __init__(self, inputs, entities, blueprint=None):
+    def __init__(self, inputs, entities, blueprint=None, wakes_first=True):
         self.bp = load_blueprint(blueprint)
         spec = declared_inputs(self.bp)
         values = {k: v.get('default') for k, v in spec.items()}
@@ -150,6 +150,9 @@ class World:
         self.mode = self.bp['mode']
         assert self.mode in ('parallel', 'restart'), f'mode {self.mode} is not modelled'
         self.max_runs = self.bp.get('max', 10)
+        # Which goes first when a run's delay or wait ends on the same
+        # millisecond as an event. Home Assistant can do either.
+        self._wake_order, self._event_order = (0, 1) if wakes_first else (1, 0)
 
         self.env = Environment(undefined=StrictUndefined)
         self.env.globals.update(
@@ -168,6 +171,8 @@ class World:
         self._seq = 0
         self._active = {}       # run id -> the run, as a generator
         self._run_id = 0
+        self._tokens = {}       # run id -> the token of the wake it is waiting for
+        self._waits = {}        # run id -> the rendered triggers of its wait_for_trigger
         self._holds = {}        # (trigger index, entity) -> hold session id
 
     # --- Gestures ---------------------------------------------------------
@@ -187,23 +192,26 @@ class World:
 
     def _event(self, entity, at, event_type, **attributes):
         assert entity in self.entities, f'unknown entity {entity}'
-        self._push(at, 1, ('event', entity, event_type, attributes))
+        self._push(at, self._event_order, ('event', entity, event_type, attributes))
 
     # --- Running ----------------------------------------------------------
 
     def run(self, until=None):
         """Play queued gestures and timers in time order, up to `until` if given.
 
-        At the same millisecond, runs waking from a delay go before a new
-        event, and events go in the order they were queued.
+        At the same millisecond, runs waking from a delay or wait go before
+        a new event unless the World was made with wakes_first=False, and
+        events go in the order they were queued.
         """
         while self._queue and (until is None or self._queue[0][0] <= until):
             at, _, _, item = heapq.heappop(self._queue)
             self.now = at
             kind = item[0]
             if kind == 'wake':
-                if item[1] in self._active:
-                    self._step(item[1])
+                _, run_id, token = item
+                if run_id in self._active and self._tokens.get(run_id) == token:
+                    self._waits.pop(run_id, None)
+                    self._step(run_id)
             elif kind == 'event':
                 self._handle_event(*item[1:])
             elif kind == 'hold_repeat':
@@ -226,6 +234,19 @@ class World:
         to_state = {'entity_id': entity, 'state': self._timestamp(),
                     'attributes': {'event_type': event_type, **attributes}}
         self.states[entity] = to_state
+        # Runs waiting in wait_for_trigger hear the event as well as the
+        # automation's own triggers.
+        for run_id, triggers in list(self._waits.items()):
+            for index, trig in enumerate(triggers):
+                if self._wait_matches(trig, entity):
+                    del self._waits[run_id]
+                    self._step(run_id, {'trigger': {
+                        'id': trig.get('id', str(index)), 'idx': str(index),
+                        'platform': 'event', 'event': {
+                            'event_type': 'state_changed',
+                            'data': {'entity_id': entity, 'old_state': from_state,
+                                     'new_state': to_state}}}})
+                    break
         for index, trig in enumerate(self.triggers):
             if entity not in trig['target']['entity_id']:
                 continue
@@ -253,11 +274,19 @@ class World:
             if fired:
                 self._fire(index, entity, from_state, to_state)
 
+    @staticmethod
+    def _wait_matches(trig, entity):
+        # Home Assistant refuses a templated target or entity_id on button and
+        # state triggers in a wait, so only the state_changed event trigger,
+        # whose event_data takes templates, is modelled.
+        assert trig['trigger'] == 'event' and trig['event_type'] == 'state_changed', trig
+        return trig['event_data']['entity_id'] == entity
+
     def _schedule_repeat(self, index, entity, session, count):
         interval = duration_ms(self.triggers[index]['options']['interval'])
         at = session[0] + count * interval
         if at - session[0] < HOLD_LIMIT_MS:
-            self._push(at, 1, ('hold_repeat', index, entity, session, count))
+            self._push(at, self._event_order, ('hold_repeat', index, entity, session, count))
 
     def _hold_repeat(self, index, entity, session, count):
         state = self.states[entity]
@@ -279,13 +308,20 @@ class World:
         self._active[self._run_id] = self._execute(trigger)
         self._step(self._run_id)
 
-    def _step(self, run_id):
+    def _step(self, run_id, value=None):
+        """Carry a run on until it waits or ends. `value` is what its wait heard."""
         try:
-            wait = next(self._active[run_id])
+            request = self._active[run_id].send(value)
         except StopIteration:
             del self._active[run_id]
+            self._tokens.pop(run_id, None)
             return
-        self._push(self.now + wait, 0, ('wake', run_id))
+        kind, ms = request[0], request[1]
+        if kind == 'wait':
+            self._waits[run_id] = request[2]
+        self._seq += 1
+        self._tokens[run_id] = self._seq
+        self._push(self.now + ms, self._wake_order, ('wake', run_id, self._seq))
 
     # --- Script execution -------------------------------------------------
 
@@ -330,7 +366,35 @@ class World:
         elif 'delay' in step:
             wait = duration_ms(self.render(step['delay'], variables))
             if wait > 0:
-                yield wait
+                yield ('delay', wait)
+        elif 'wait_for_trigger' in step:
+            assert step.get('continue_on_timeout', True), 'only continue_on_timeout is modelled'
+            triggers = self.render(step['wait_for_trigger'], variables)
+            timeout = duration_ms(self.render(step['timeout'], variables))
+            heard = yield ('wait', timeout, triggers)
+            variables['wait'] = {'trigger': heard['trigger'] if heard else None,
+                                 'remaining': None}
+        elif 'repeat' in step:
+            loop = step['repeat']
+            outer = variables.get('repeat')
+            index = 0
+            while True:
+                index += 1
+                variables['repeat'] = {'index': index, 'first': index == 1}
+                if 'count' in loop and index > int(self.render(loop['count'], variables)):
+                    break
+                if 'while' in loop and not all(self._condition(c, variables) for c in loop['while']):
+                    break
+                yield from self._sequence(loop['sequence'], variables)
+                if 'until' in loop and all(self._condition(c, variables) for c in loop['until']):
+                    break
+                assert index < 10_000, 'runaway repeat'
+            variables['repeat'] = outer
+        elif 'variables' in step:
+            for key, value in step['variables'].items():
+                variables[key] = self.render(value, variables)
+        elif 'stop' in step:
+            raise Stop
         elif 'condition' in step:
             if not self._condition(step, variables):
                 raise Stop
@@ -341,6 +405,8 @@ class World:
             raise NotImplementedError(f'step {step}')
 
     def _condition(self, cond, variables):
+        if isinstance(cond, str):
+            cond = {'condition': 'template', 'value_template': cond}
         kind = cond['condition']
         if kind == 'trigger':
             ids = cond['id'] if isinstance(cond['id'], list) else [cond['id']]
@@ -380,7 +446,7 @@ def button(remote, name):
     return f'event.{remote}_remote_{name}_button'
 
 
-def setup(remotes=('office',), **inputs):
+def setup(remotes=('office',), wakes_first=True, **inputs):
     """A World with every action input recording "<button> <gesture>".
 
     Each record also notes the button entity, remote_device, remote_area and,
@@ -397,4 +463,4 @@ def setup(remotes=('office',), **inputs):
                 f'{b} {gesture}', entity='{{ trigger.entity_id }}',
                 device='{{ remote_device }}', area='{{ remote_area }}', **extra)
     values.update(inputs)
-    return World(values, entities)
+    return World(values, entities, wakes_first=wakes_first)
