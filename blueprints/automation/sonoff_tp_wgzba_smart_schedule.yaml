@@ -400,11 +400,14 @@ trigger_variables:
   geofencing_timeout: !input geofencing_timeout
   proximity_devices: !input proximity_devices
   # Shared with the actions, so the triggers and actions agree: the weight one
-  # fully counted morning gives (see learning.full_rise), after which the learned warm-up time is used; the
-  # dead time (minutes), response (minutes) and headroom (degrees) used until
-  # then, a typical radiator system's; and the limits on a lead in minutes.
-  # heat_within is the seconds after a warm-up measurement starts the
-  # thermostat must be heating by.
+  # fully counted morning gives (see learning.full_rise), after which the
+  # learned warm-up time is used; the dead time (minutes), response (minutes)
+  # and headroom (degrees) used until then, a typical radiator system's; and
+  # the limits on a lead in minutes. heat_within is the seconds after a
+  # warm-up measurement starts the thermostat must be heating by. first_rise
+  # is how far above the start reading a report must be to be a warm-up's
+  # first report: two reporting steps (0.2), less 0.05 so a reading such as
+  # 19.2 - 19.0 = 0.19999 still counts.
   #
   # The lead for a rise is the dead time plus the response times
   # ln(headroom / (headroom - rise)): the room warms quickly at first and
@@ -417,6 +420,7 @@ trigger_variables:
   lead_min: 10
   lead_max: 180
   heat_within: 120
+  first_rise: 0.15
   # Every thermostat entity the blueprint writes to or presses, by its default
   # entity ID ending. A ZHA call to one that is unavailable can wait forever
   # for a reply (seen when ZHA reloads), holding up every queued run behind
@@ -543,6 +547,13 @@ variables:
   #     nearly straight.
   #   full_rise: a morning rising this many degrees or more counts fully, a
   #     smaller rise in proportion, as it shows less of the curve.
+  #   curve_times: when a morning is averaged in, the times (the dead time
+  #     plus these many responses, about 18%, 55% and 86% of the way up) at
+  #     which the learned curve's and the morning's rises are averaged. The
+  #     curve fitted through those averages is learned, rather than each
+  #     value averaged on its own, as a different headroom and response can
+  #     describe nearly the same warm-up and averaging them apart gives a
+  #     curve neither morning showed.
   learning:
     memory: 0.8
     min_rise: 0.4
@@ -560,6 +571,7 @@ variables:
     headroom_margin: 0.5
     middle: 0.7
     full_rise: 1
+    curve_times: [0.2, 0.8, 2]
   # Nobody is home: the home zone is empty, and no area is occupied or has
   # been for the empty delay. The zone is checked first, so the areas are only
   # looked at when it is empty. Area sensors are occupancy sensors in any
@@ -818,7 +830,7 @@ triggers:
       {% set raw = states(state_helper) %}
       {% set m = ((raw | from_json(default={})).l | default({})).m | default([]) if raw is match('^\\{') else [] %}
       {% set v = state_attr(c, 'current_temperature') | float(none) if c != '' else none %}
-      {{ m | count in [3, 9] and v is not none and v >= m[1] + 0.15 and (m | count == 3 or v > m[6]) }}
+      {{ m | count in [3, 9] and v is not none and v >= m[1] + first_rise and (m | count == 3 or v > m[6]) }}
   # A warm-up is being measured but the thermostat is still idle from before
   # it started, heat_within later, so it judged the room warm enough. The run
   # drops the measurement (see Learn the warm-up time) and stops, like a Room
@@ -1394,10 +1406,12 @@ actions:
   # distinct middle report, two points cannot show how the room levels off,
   # so the learned headroom is kept, but at least learning.headroom_margin
   # above the end's rise, and the other two solved from the first report and
-  # the end. All three are added to learn.v
-  # ([weight, dead time, response, headroom]), running averages with each
-  # earlier morning counting less (learning.memory) and a morning rising less
-  # than learning.full_rise counting in proportion, kept within their limits.
+  # the end. The morning's curve is then averaged into learn.v
+  # ([weight, dead time, response, headroom]), with each earlier morning
+  # counting less (learning.memory) and a morning rising less than
+  # learning.full_rise counting in proportion: the two curves' rises are
+  # averaged at learning.curve_times and the curve through them is kept,
+  # within its limits. The first morning is taken as it is.
   # It is dropped if the room rose less than learning.min_rise in all or
   # learning.min_span between the first report and the end, took over
   # learning.max_minutes, or was not read within learning.read_within of an
@@ -1419,6 +1433,41 @@ actions:
     then:
       - variables:
           state: >-
+            {#- Fits minutes = dead time + response x ln(headroom / (headroom - rise))
+                to three [minutes, rise] points, trying each headroom lo + step x k
+                (k from 1 to n) above rmax, and keeps the best in out. -#}
+            {%- macro fit_curve(pts, lo, step, n, rmax, out) -%}
+              {%- for k in range(1, n + 1) -%}
+                {%- set hh = lo + step * k -%}
+                {%- if hh > rmax + 0.000001 and hh <= learning.max_headroom -%}
+                  {%- set s = namespace(x=0, t=0, xx=0, xt=0) -%}
+                  {%- for p in pts -%}
+                    {%- set x = log(hh / (hh - p[1])) -%}
+                    {%- set s.x = s.x + x -%}
+                    {%- set s.t = s.t + p[0] -%}
+                    {%- set s.xx = s.xx + x * x -%}
+                    {%- set s.xt = s.xt + x * p[0] -%}
+                  {%- endfor -%}
+                  {%- set sxx = s.xx - s.x * s.x / 3 -%}
+                  {%- set tau = (s.xt - s.x * s.t / 3) / sxx if sxx > 0 else 0 -%}
+                  {%- set d = (s.t - tau * s.x) / 3 -%}
+                  {%- set tau = s.xt / s.xx if d < 0 else tau -%}
+                  {%- set d = [d, 0] | max -%}
+                  {%- if tau > 0 -%}
+                    {%- set err = namespace(v=0) -%}
+                    {%- for p in pts -%}
+                      {%- set err.v = err.v + (d + tau * log(hh / (hh - p[1])) - p[0]) ** 2 -%}
+                    {%- endfor -%}
+                    {%- if out.sse is none or err.v < out.sse - 0.000001 -%}
+                      {%- set out.sse = err.v -%}
+                      {%- set out.d = d -%}
+                      {%- set out.tau = tau -%}
+                      {%- set out.h = hh -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endmacro -%}
             {% set l = state.learn %}
             {% set valid = l.m is list and l.m | count in [3, 9] %}
             {% set m = l.m if valid else [0, 0, 0] %}
@@ -1459,7 +1508,7 @@ actions:
                  or (h is not none and h.state == 'heating' and since > m[0] + heat_within)
                  or (h is not none and h.state == 'idle' and since <= m[0]
                      and now().timestamp() - m[0] >= heat_within) %}
-            {% set fresh = rv is not none and rv >= m[1] + 0.15 and rt >= m[0] and (m | count == 3 or rv > m[6]) %}
+            {% set fresh = rv is not none and rv >= m[1] + first_rise and rt >= m[0] and (m | count == 3 or rv > m[6]) %}
             {% set mid = m[1] + (m[2] - m[1]) * c.middle %}
             {% set m = (m + [rt, rv, rt, rv, rt, rv] if m | count == 3
                  else m[:5] + [rt, rv] + ([rt, rv] if m[7] == m[3] and rv >= mid - 0.05 else m[7:9]))
@@ -1488,34 +1537,7 @@ actions:
                 {% set pts = [p1] + ([[(m[7] - m[0]) / 60, m[8] - m[1]]] if three else []) + [ph] %}
                 {% set fit = namespace(sse=none, d=0, tau=0, h=0) %}
                 {% if three %}
-                  {% for k in range(1, 161) %}
-                    {% set hh = ph[1] + 0.05 * k %}
-                    {% set s = namespace(x=0, t=0, xx=0, xt=0) %}
-                    {% for p in pts %}
-                      {% set x = log(hh / (hh - p[1])) %}
-                      {% set s.x = s.x + x %}
-                      {% set s.t = s.t + p[0] %}
-                      {% set s.xx = s.xx + x * x %}
-                      {% set s.xt = s.xt + x * p[0] %}
-                    {% endfor %}
-                    {% set sxx = s.xx - s.x * s.x / 3 %}
-                    {% set tau = (s.xt - s.x * s.t / 3) / sxx if sxx > 0 else 0 %}
-                    {% set d = (s.t - tau * s.x) / 3 %}
-                    {% set tau = s.xt / s.xx if d < 0 else tau %}
-                    {% set d = [d, 0] | max %}
-                    {% if tau > 0 and hh <= c.max_headroom %}
-                      {% set e = namespace(v=0) %}
-                      {% for p in pts %}
-                        {% set e.v = e.v + (d + tau * log(hh / (hh - p[1])) - p[0]) ** 2 %}
-                      {% endfor %}
-                      {% if fit.sse is none or e.v < fit.sse - 0.000001 %}
-                        {% set fit.sse = e.v %}
-                        {% set fit.d = d %}
-                        {% set fit.tau = tau %}
-                        {% set fit.h = hh %}
-                      {% endif %}
-                    {% endif %}
-                  {% endfor %}
+                  {% set _ = fit_curve(pts, ph[1], 0.05, 160, ph[1], fit) %}
                 {% endif %}
                 {% if fit.sse is none %}
                   {% set hh = [a[3] if a[0] > 0 else start_headroom, ph[1] + c.headroom_margin] | max %}
@@ -1529,10 +1551,29 @@ actions:
                 {% set resp = [[fit.tau, c.min_response] | max, c.max_response] | min %}
                 {% set head = [[fit.h, c.min_headroom] | max, c.max_headroom] | min %}
                 {% set q = [ph[1] / c.full_rise, 1] | min %}
-                {% set w1 = a[0] * c.memory + q %}
-                {% set out = {'v': [w1 | round(2), (a[1] + (dead - a[1]) * q / w1) | round(1),
-                                    (a[2] + (resp - a[2]) * q / w1) | round(1),
-                                    (a[3] + (head - a[3]) * q / w1) | round(2)]} %}
+                {% set w0 = a[0] * c.memory %}
+                {% set w1 = w0 + q %}
+                {% set share = q / w1 %}
+                {% set nv = [a[1] + (dead - a[1]) * share, a[2] + (resp - a[2]) * share, a[3] + (head - a[3]) * share] %}
+                {% if w0 > 0 %}
+                  {% set cb = namespace(pts=[], top=0) %}
+                  {% for k in c.curve_times %}
+                    {% set bt = nv[0] + nv[1] * k %}
+                    {% set ra = a[3] * (1 - e ** ((a[1] - bt) / a[2])) if bt > a[1] else 0 %}
+                    {% set ro = head * (1 - e ** ((dead - bt) / resp)) if bt > dead else 0 %}
+                    {% set br = ra + (ro - ra) * share %}
+                    {% set cb.pts = cb.pts + [[bt, br]] %}
+                    {% set cb.top = [cb.top, br] | max %}
+                  {% endfor %}
+                  {% set bf = namespace(sse=none, d=0, tau=0, h=0) %}
+                  {% set _ = fit_curve(cb.pts, (cb.top * 20) | round(0, 'floor') / 20, 0.05, 160, cb.top, bf) %}
+                  {% if bf.sse is not none %}
+                    {% set _ = fit_curve(cb.pts, bf.h - 0.05, 0.01, 9, cb.top, bf) %}
+                    {% set nv = [[bf.d, c.max_dead] | min, [[bf.tau, c.min_response] | max, c.max_response] | min,
+                                 [[bf.h, c.min_headroom] | max, c.max_headroom] | min] %}
+                  {% endif %}
+                {% endif %}
+                {% set out = {'v': [w1 | round(2), nv[0] | round(1), nv[1] | round(1), nv[2] | round(2)]} %}
               {% else %}
                 {% set out = kept %}
               {% endif %}

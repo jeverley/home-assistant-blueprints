@@ -14,15 +14,23 @@ from sim import World, TZ
 
 DATA = Path(__file__).resolve().parent / 'data' / 'mornings.csv'
 
-# (date, room): (learned before, learned after), on the current rules.
+# (date, room): (learned before, learned after), on the current rules. Each
+# after was worked out in plain Python: the morning's own curve fitted to its
+# reports, then averaged with the one before as curves (their rises averaged
+# at the dead time plus 0.2, 0.8 and 2 responses, and the curve refitted).
 EXPECTED = {
-    ('2026-11-07', 'upstairs'): ([3.36, 8.0, 60.0, 2.5], [3.69, 8.2, 57.0, 2.45]),
-    ('2026-11-07', 'downstairs'): ([3.36, 6.0, 40.0, 4.0], [3.69, 6.4, 36.8, 3.61]),
-    ('2026-11-08', 'upstairs'): ([3.69, 8.2, 57.0, 2.45], [3.95, 7.9, 50.2, 2.36]),
-    ('2026-11-08', 'downstairs'): ([3.69, 6.4, 36.8, 3.61], [3.95, 6.8, 46.5, 4.71]),
+    ('2026-11-07', 'upstairs'): ([3.36, 8.0, 60.0, 2.5], [3.69, 8.2, 56.8, 2.44]),
+    ('2026-11-07', 'downstairs'): ([3.36, 6.0, 40.0, 4.0], [3.69, 6.4, 36.8, 3.58]),
+    ('2026-11-08', 'upstairs'): ([3.69, 8.2, 56.8, 2.44], [3.95, 7.4, 48.4, 2.31]),
+    ('2026-11-08', 'downstairs'): ([3.69, 6.4, 36.8, 3.58], [3.95, 6.6, 46.6, 4.49]),
     # Peaked at 20.8, fell to 20.6 before the Timer ended: measured to the peak.
-    ('2026-11-09', 'upstairs'): ([3.95, 7.9, 50.2, 2.36], [4.16, 8.0, 42.7, 2.15]),
-    ('2026-11-09', 'downstairs'): ([3.95, 6.8, 46.5, 4.71], [4.16, 6.9, 58.7, 5.5]),
+    ('2026-11-09', 'upstairs'): ([3.95, 7.4, 48.4, 2.31], [4.16, 7.3, 39.2, 2.04]),
+    ('2026-11-09', 'downstairs'): ([3.95, 6.6, 46.6, 4.49], [4.16, 6.5, 56.4, 5.12]),
+    # A 0.6 C rise whose reports fit an almost straight curve (headroom 7.95,
+    # response 190). Averaged as curves it moves the headroom to 2.48 and the
+    # response to 52.7; averaging each value on its own would have given
+    # 2.94 and 62.2, a curve that neither morning showed.
+    ('2026-12-06', 'upstairs'): ([4.16, 7.3, 39.2, 2.04], [3.93, 5.9, 52.7, 2.48]),
 }
 
 
@@ -60,6 +68,7 @@ def replay(rows, learned):
         timer_on = drop is None or t < drop
         tv = w.bp['trigger_variables']
         ctx = dict(state=state, learning=learning, heat_within=tv['heat_within'], start_headroom=tv['start_headroom'],
+                   first_rise=tv.get('first_rise', 0.15),
                    hvac_action_sensor='sensor.t_hvac_action', climate_entity='climate.t', room_temp=cur,
                    schedule_group='select.t_schedule_group', period_entities=[], override_state='sensor.t_override_mode',
                    plan={'until': int(drop.timestamp()) if drop else 0, 'cancelled': False, 'temp': target,
@@ -139,3 +148,12 @@ def test_each_real_morning_measures_what_its_reports_show():
     for key, own in EACH.items():
         got = replay(data[key], [0, 0, 0, 0])
         assert got == list(own), (key, got, own)
+
+
+def test_a_morning_like_the_learned_curve_leaves_it_alone():
+    # Each morning averaged into its own curve: only the weight changes.
+    data = load()
+    for key in EACH:
+        own = replay(data[key], [0, 0, 0, 0])
+        again = replay(data[key], [1.0] + own[1:])
+        assert again == [round(0.8 + own[0], 2)] + own[1:], (key, own, again)
