@@ -34,23 +34,32 @@ simulator never passes silently. The runner exits with 1 if any test failed.
     every interval until `long_press_end`, and never 30 seconds or more into
     the hold. A repeat due at the moment of release is not run.
   - `button.hold_ended` fires on `long_press_end`.
+  - Remotes going unavailable, which fires no button trigger, and actions
+    that take a while to finish, such as a call that waits for a blind.
   - Parallel mode, where every trigger starts its own run up to the
-    blueprint's `max`, and restart mode, for testing older versions. At the
-    same millisecond, runs waking from a delay go before a new event.
-  - The `choose`, `if`, `sequence`, `delay` and `condition` steps, and the
-    `as_datetime`, `device_id`, `area_id` and `states` template functions.
+    blueprint's `max`, and restart mode, for testing older versions. When a
+    run's delay or wait ends on the same millisecond as an event, the run goes
+    first, or the event with `setup(wakes_first=False)`, since Home Assistant
+    can do either.
+  - The `choose`, `if`, `sequence`, `delay`, `wait_for_trigger` (with a
+    `state_changed` event trigger, the only kind Home Assistant lets a wait
+    aim at a templated entity), `repeat`, `variables`, `stop` and
+    `condition` steps, and the `as_datetime`, `device_id`, `area_id` and
+    `states` template functions.
 
   Tests build an automation with `setup()`, where every action input records
   `"<button> <gesture>"` (for example `on double`) with the button entity,
   `remote_device`, `remote_area` and, for holds, the repeat count. They then
-  queue gestures with `press()`, `multi_press()` and `hold()`, call `run()`,
-  and check `timeline()` or `calls`.
+  queue gestures with `press()`, `multi_press()`, `hold()` and
+  `unavailable()`, call `run()`, and check `timeline()` or `calls`.
+  `setup(slow={'on double': 1350})` makes that action take 1350 ms.
 - `test_press.py`: single presses, virtual double presses and their delays,
-  presses after a hold, quick runs of three and four presses, and double
-  presses reported by the remote.
+  bursts of three to six presses with quick and slow actions, where a burst
+  ends, a press exactly on the delay in either order, presses after a hold or
+  with the remote unavailable, and double presses reported by the remote.
 - `test_hold.py`: hold repeats, the max number of loops, release, the
   30 second limit, presses on other buttons during a hold, and a hold
-  straight after a press.
+  straight after a press or partway through a burst.
 - `test_remotes.py`: several remotes in one automation, and presses on
   different buttons while a single press waits out its double press delay.
 - `test_structure.py`: every button and gesture has one trigger and one action
@@ -64,6 +73,10 @@ single mode. Side by side in a simulator on 6 December 2026, it behaves the
 same for single presses, double presses and hold repeats, and differs on
 purpose in these ways:
 
+- Three or more quick presses run the double press once and leave the rest
+  unhandled. The old version ran the double press for the second press, then
+  started counting again, so three ran a double then a single press and four
+  ran two doubles.
 - A press on another button or remote while a single press waits, or during
   a hold, now runs as well, where the old version dropped it.
 - Left then right in quick succession on a STYRBAR are two presses, where the
@@ -71,9 +84,8 @@ purpose in these ways:
 - Holding left or right on a STYRBAR no longer also runs the on press action,
   so the old **Decouple left/right hold** option is gone.
 - Holds stop repeating after 30 seconds, and there is a release action.
-- A third press soon after a double press runs the double press action again.
-  The old version treated it as a new first press, but telling the two apart
-  needs a record of past presses, which the button event entity does not keep.
+- Holding a button straight after pressing it runs the hold, where the old
+  version ran the press and dropped the hold.
 
 ## Writing tests
 

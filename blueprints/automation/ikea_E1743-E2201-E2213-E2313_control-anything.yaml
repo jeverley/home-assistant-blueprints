@@ -42,7 +42,8 @@ blueprint:
     Remotes that report each press separately, like RODRET, TRADFRI and
     STYRBAR, need **Use a virtual double press** turned on for that button. A
     single press on that button then waits for the **Double press delay**
-    before running, in case a second press follows.
+    before running, in case a second press follows. More quick presses after
+    a double press are ignored, so pause for the delay before pressing again.
   input:
     buttons_section:
       name: Buttons
@@ -344,9 +345,7 @@ blueprint:
               mode: slider
 
 # Each trigger gets its own run, so using one button never cuts short a
-# single press still waiting on another. A virtual double press works by the
-# second press running the double press action at once, and the first press
-# then finding, once its wait is up, that its button has had a newer event.
+# single press still waiting on another, or a hold on another button.
 mode: parallel
 max: 20
 max_exceeded: silent
@@ -463,107 +462,184 @@ variables:
   remote_device: "{{ device_id(trigger.entity_id) }}"
   remote_area: "{{ area_id(trigger.entity_id) }}"
   # The event entity's previous state is the time of its previous event, so a
-  # press that follows another press on the same button within the delay is
-  # the second half of a double press.
-  pressed_twice: >-
+  # press less than the delay after another press on the same button belongs
+  # to a burst. The burst's first press waits for the second and runs the
+  # double press, and any later quick presses are left unhandled. Each press
+  # can judge this from its own gap, so no run has to keep listening while
+  # an action runs.
+  follows_quick_press: >-
     {% set previous = trigger.from_state if trigger.id.endswith('_press') else none %}
     {% set previous_time = as_datetime(previous.state, none)
-       if previous and previous.attributes.event_type == 'press_end' else none %}
+       if previous and previous.attributes.get('event_type') == 'press_end' else none %}
     {% set this_time = as_datetime(trigger.to_state.state, none) if previous_time else none %}
     {{ this_time is not none
        and (this_time - previous_time).total_seconds() * 1000
-           <= double_press_delay[button] | float(0) }}
+           < double_press_delay[button] | float(0) }}
 
 actions:
   - choose:
-      - alias: On press, or the second press of a virtual double press
+      - alias: On press, or the first press of a virtual double press
         conditions:
           - condition: trigger
             id: on_press
         sequence:
           - if:
               - condition: template
-                value_template: "{{ virtual_double_press[button] }}"
-            then:
-              - if:
-                  - condition: template
-                    value_template: "{{ pressed_twice }}"
-                then: !input on_double_press_action
-                else:
-                  - alias: Wait in case a second press follows
-                    delay:
-                      milliseconds: "{{ double_press_delay[button] }}"
-                  - alias: Stop if the button has been pressed or held again since
-                    condition: template
-                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
-                  - sequence: !input on_press_action
-            else: !input on_press_action
-      - alias: Off press, or the second press of a virtual double press
+                value_template: "{{ not virtual_double_press[button] }}"
+            then: !input on_press_action
+            else:
+              - alias: Stop if this press is part of a burst already handled
+                condition: template
+                value_template: "{{ not follows_quick_press }}"
+              # Home Assistant takes no template for a button or state
+              # trigger's entity in a wait, so this waits for any change
+              # of the button's event entity instead.
+              - alias: Wait in case a second press follows
+                wait_for_trigger:
+                  - trigger: event
+                    event_type: state_changed
+                    event_data:
+                      entity_id: "{{ trigger.entity_id }}"
+                timeout:
+                  milliseconds: "{{ double_press_delay[button] }}"
+                continue_on_timeout: true
+              - variables:
+                  # What ended the wait: a press less than the delay after
+                  # this one ("double"), no press in time, a press that
+                  # starts a new burst, which its own run handles, or the
+                  # remote going unavailable ("single"), or another event,
+                  # such as a hold, which its own run handles ("other").
+                  heard: &heard >-
+                    {% set t = wait.trigger %}
+                    {% set old = t.event.data.old_state if t else none %}
+                    {% set new = t.event.data.new_state if t else none %}
+                    {% set event_type = new.attributes.get('event_type') if new else none %}
+                    {% if event_type == 'press_end' %}
+                    {% set previous_time = as_datetime(old.state, none) if old else none %}
+                    {% set this_time = as_datetime(new.state, none) %}
+                    {{ 'double' if previous_time is not none and this_time is not none
+                       and (this_time - previous_time).total_seconds() * 1000
+                           < double_press_delay[button] | float(0)
+                       else 'single' }}
+                    {% elif event_type %}other
+                    {% else %}single
+                    {% endif %}
+              - choose:
+                  - alias: A second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'double' }}"
+                    sequence: !input on_double_press_action
+                  - alias: No second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'single' }}"
+                    sequence: !input on_press_action
+      - alias: Off press, or the first press of a virtual double press
         conditions:
           - condition: trigger
             id: off_press
         sequence:
           - if:
               - condition: template
-                value_template: "{{ virtual_double_press[button] }}"
-            then:
-              - if:
-                  - condition: template
-                    value_template: "{{ pressed_twice }}"
-                then: !input off_double_press_action
-                else:
-                  - alias: Wait in case a second press follows
-                    delay:
-                      milliseconds: "{{ double_press_delay[button] }}"
-                  - alias: Stop if the button has been pressed or held again since
-                    condition: template
-                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
-                  - sequence: !input off_press_action
-            else: !input off_press_action
-      - alias: Left press, or the second press of a virtual double press
+                value_template: "{{ not virtual_double_press[button] }}"
+            then: !input off_press_action
+            else:
+              - alias: Stop if this press is part of a burst already handled
+                condition: template
+                value_template: "{{ not follows_quick_press }}"
+              - alias: Wait in case a second press follows
+                wait_for_trigger:
+                  - trigger: event
+                    event_type: state_changed
+                    event_data:
+                      entity_id: "{{ trigger.entity_id }}"
+                timeout:
+                  milliseconds: "{{ double_press_delay[button] }}"
+                continue_on_timeout: true
+              - variables:
+                  heard: *heard
+              - choose:
+                  - alias: A second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'double' }}"
+                    sequence: !input off_double_press_action
+                  - alias: No second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'single' }}"
+                    sequence: !input off_press_action
+      - alias: Left press, or the first press of a virtual double press
         conditions:
           - condition: trigger
             id: left_press
         sequence:
           - if:
               - condition: template
-                value_template: "{{ virtual_double_press[button] }}"
-            then:
-              - if:
-                  - condition: template
-                    value_template: "{{ pressed_twice }}"
-                then: !input left_double_press_action
-                else:
-                  - alias: Wait in case a second press follows
-                    delay:
-                      milliseconds: "{{ double_press_delay[button] }}"
-                  - alias: Stop if the button has been pressed or held again since
-                    condition: template
-                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
-                  - sequence: !input left_press_action
-            else: !input left_press_action
-      - alias: Right press, or the second press of a virtual double press
+                value_template: "{{ not virtual_double_press[button] }}"
+            then: !input left_press_action
+            else:
+              - alias: Stop if this press is part of a burst already handled
+                condition: template
+                value_template: "{{ not follows_quick_press }}"
+              - alias: Wait in case a second press follows
+                wait_for_trigger:
+                  - trigger: event
+                    event_type: state_changed
+                    event_data:
+                      entity_id: "{{ trigger.entity_id }}"
+                timeout:
+                  milliseconds: "{{ double_press_delay[button] }}"
+                continue_on_timeout: true
+              - variables:
+                  heard: *heard
+              - choose:
+                  - alias: A second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'double' }}"
+                    sequence: !input left_double_press_action
+                  - alias: No second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'single' }}"
+                    sequence: !input left_press_action
+      - alias: Right press, or the first press of a virtual double press
         conditions:
           - condition: trigger
             id: right_press
         sequence:
           - if:
               - condition: template
-                value_template: "{{ virtual_double_press[button] }}"
-            then:
-              - if:
-                  - condition: template
-                    value_template: "{{ pressed_twice }}"
-                then: !input right_double_press_action
-                else:
-                  - alias: Wait in case a second press follows
-                    delay:
-                      milliseconds: "{{ double_press_delay[button] }}"
-                  - alias: Stop if the button has been pressed or held again since
-                    condition: template
-                    value_template: "{{ states(trigger.entity_id) == trigger.to_state.state }}"
-                  - sequence: !input right_press_action
-            else: !input right_press_action
+                value_template: "{{ not virtual_double_press[button] }}"
+            then: !input right_press_action
+            else:
+              - alias: Stop if this press is part of a burst already handled
+                condition: template
+                value_template: "{{ not follows_quick_press }}"
+              - alias: Wait in case a second press follows
+                wait_for_trigger:
+                  - trigger: event
+                    event_type: state_changed
+                    event_data:
+                      entity_id: "{{ trigger.entity_id }}"
+                timeout:
+                  milliseconds: "{{ double_press_delay[button] }}"
+                continue_on_timeout: true
+              - variables:
+                  heard: *heard
+              - choose:
+                  - alias: A second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'double' }}"
+                    sequence: !input right_double_press_action
+                  - alias: No second press came within the delay
+                    conditions:
+                      - condition: template
+                        value_template: "{{ heard == 'single' }}"
+                    sequence: !input right_press_action
 
       - alias: On double press reported by the remote
         conditions:
