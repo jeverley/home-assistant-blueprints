@@ -72,7 +72,7 @@ simulator never passes silently. The runner exits with 1 if any test failed.
 
 `data/mornings.csv` holds the two thermostats' climate entity between 02:30
 and 08:30 on real mornings (31 October to 14 November 2026, and until 09:30
-from 11 November, as cold mornings ran later; and 1 to 6 December 2026, bar
+from 11 November, as cold mornings ran later; and 1 to 8 December 2026, bar
 the 5th, on firmware 0x00001008, which reports every 0.1 °C): the time (UTC),
 the room, its reported temperature, its HVAC action and its target.
 

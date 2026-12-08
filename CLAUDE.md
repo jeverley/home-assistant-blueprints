@@ -18,6 +18,9 @@
   users rely on), and say what the user must do after re-importing.
 - Show any data taken from uploads or the user's Home Assistant before
   committing it.
+- Ask before re-importing a blueprint or writing to the user's Home
+  Assistant (entities, settings, helpers). Reading is fine. An approval
+  covers the task it was given for, not later ones.
 - Never include model identifiers in commits or files.
 
 ## Blueprint notes

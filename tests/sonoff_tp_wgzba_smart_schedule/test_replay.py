@@ -31,6 +31,10 @@ EXPECTED = {
     # response to 52.7; averaging each value on its own would have given
     # 2.94 and 62.2, a curve that neither morning showed.
     ('2026-12-06', 'upstairs'): ([4.16, 7.3, 39.2, 2.04], [3.93, 5.9, 52.7, 2.48]),
+    # The first two mornings learned live on these rules, from the values the
+    # helper held: the replay gives what Home Assistant stored.
+    ('2026-12-07', 'downstairs'): ([4.48, 7.2, 56.3, 4.79], [4.18, 7.2, 60.4, 5.2]),
+    ('2026-12-08', 'downstairs'): ([4.18, 7.2, 60.4, 5.2], [4.24, 6.5, 69.0, 5.63]),
 }
 
 
@@ -140,6 +144,10 @@ EACH = {
     ('2026-12-04', 'upstairs'): (1.0, 7.5, 42.3, 2.0),
     ('2026-12-06', 'downstairs'): (0.5, 6.9, 85.8, 8.0),
     ('2026-12-06', 'upstairs'): (0.6, 3.4, 190.0, 7.95),
+    # Upstairs on 7 and 8 December is not measured: the room was already at
+    # or within 0.1 of its 20 C target.
+    ('2026-12-07', 'downstairs'): (0.6, 7.4, 83.0, 7.95),
+    ('2026-12-08', 'downstairs'): (0.9, 3.7, 116.3, 8.0),
 }
 
 
@@ -157,3 +165,10 @@ def test_a_morning_like_the_learned_curve_leaves_it_alone():
         own = replay(data[key], [0, 0, 0, 0])
         again = replay(data[key], [1.0] + own[1:])
         assert again == [round(0.8 + own[0], 2)] + own[1:], (key, own, again)
+
+
+def test_a_room_already_at_its_target_learns_nothing():
+    # Upstairs on 8 December rose 0.1 C to its 20 C target, and on 7 December
+    # it was already above it and never heated.
+    data = load()
+    assert replay(data[('2026-12-08', 'upstairs')], [0, 0, 0, 0]) is None
