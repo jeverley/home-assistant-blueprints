@@ -224,3 +224,65 @@ def test_oscillating_target_settles_on_its_last_value():
     a.advance(minutes=1)
     assert a.run() == 64
     assert a.writes == [63, 61, 63, 64]
+
+
+# --- Setpoint out of date for the settle time --------------------------------
+
+def test_stale_trigger_is_true_while_the_setpoint_is_out_of_date():
+    a = setup(setpoint=63, target=63, reading=66)
+    assert not a.trigger_true('setpoint_stale')
+    a.set(TARGET, '62')
+    assert a.trigger_true('setpoint_stale')
+    # Wobbling within the minimum keeps it true, so its timer is not restarted.
+    a.set(TARGET, '61')
+    assert a.trigger_true('setpoint_stale')
+    a.set(TARGET, '62')
+    assert a.trigger_true('setpoint_stale')
+    a.set(TARGET, '63')
+    assert not a.trigger_true('setpoint_stale')
+
+
+def test_stale_trigger_is_false_once_the_setpoint_is_sent():
+    a = setup(setpoint=63, target=63, reading=66)
+    a.set(TARGET, '62')
+    assert a.run('setpoint_stale') == 62
+    assert not a.trigger_true('setpoint_stale')
+
+
+def test_stale_trigger_is_false_with_an_unavailable_target():
+    a = setup(setpoint=63, target=63, reading=66)
+    a.set(TARGET, 'unavailable')
+    assert not a.trigger_true('setpoint_stale')
+
+
+def test_wobbling_target_is_sent_by_the_stale_trigger():
+    # The target moves every 5 minutes within the 3% minimum, on the same
+    # side of the reading, so it never holds still for 15 minutes. The stale
+    # trigger's run sends whatever the target is then.
+    a = setup(setpoint=63, target=63, reading=66, setpoint_min_change=3)
+    for value in ('62', '61', '62'):
+        a.set(TARGET, value)
+        assert a.run() is None
+        a.advance(minutes=5)
+    a.set(TARGET, '61')
+    assert a.run() is None
+    assert a.run('setpoint_stale') == 61
+
+
+def test_stale_trigger_still_respects_the_dry_rule():
+    # Running with a deadband of 2, a reading of 59 is below 62 - 2.
+    a = setup(setpoint=61, target=61, reading=59, turn_off_below_target=True, deadband=2)
+    a.set(TARGET, '62')
+    assert a.run('setpoint_stale') is None
+
+
+def test_stale_trigger_with_a_matching_setpoint_sends_nothing():
+    a = setup(setpoint=62, target=62, reading=66)
+    assert a.run('setpoint_stale') is None
+
+
+def test_other_triggers_do_not_count_as_stale():
+    a = setup(setpoint=63, target=63, reading=66)
+    a.set(TARGET, '62')
+    assert a.run('startup') is None
+    assert a.run('recheck_interval') is None

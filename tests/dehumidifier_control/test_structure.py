@@ -54,6 +54,15 @@ def test_settle_trigger_waits_for_the_settle_time():
     assert 'setpoint_settle_time' in settled[0]['enabled']
 
 
+def test_stale_trigger_waits_for_the_settle_time():
+    stale = [t for t in load_blueprint()['triggers'] if t.get('id') == 'setpoint_stale']
+    assert len(stale) == 1, stale
+    assert stale[0]['trigger'] == 'template'
+    assert stale[0]['for'] == 'setpoint_settle_time'
+    assert 'setpoint_settle_time' in stale[0]['enabled']
+    assert 'target_humidity_sensor' in stale[0]['enabled']
+
+
 def test_setpoint_inputs_share_a_section():
     section = load_blueprint()['blueprint']['input']['setpoint']
     assert section['name'] == 'Setpoint updates'
