@@ -8,9 +8,12 @@ setpoint" step: its condition template and, when that passes, its
 It keeps a clock, and each entity's `last_changed` moves when its state
 changes (not when only its attributes do), as in Home Assistant.
 
+It can also render a trigger's template, to check when a template trigger
+would be true, but it does not time triggers or start runs from them.
+
 It is a test aid, not a Home Assistant emulator. Only the template functions
 and filters the step uses are modelled, and the rest of the blueprint (the
-triggers and the on/off and fan control) is not run.
+on/off and fan control) is not run.
 """
 from __future__ import annotations
 
@@ -167,6 +170,7 @@ class Automation:
             raise ValueError(f'inputs without a value: {missing}')
         self.variables = resolve(self.bp['trigger_variables'], self.inputs)
         self.step = resolve(find_step(self.bp['actions'], 'Update setpoint'), self.inputs)
+        self.triggers = resolve(self.bp['triggers'], self.inputs)
         self.objects = {}
         self.attrs = {}
         self.now = EPOCH
@@ -181,8 +185,14 @@ class Automation:
             timedelta=dt.timedelta,
         )
 
-    def render(self, template):
-        return native(self.env.from_string(template).render(**self.variables))
+    def render(self, template, **extra):
+        return native(self.env.from_string(template).render(**self.variables, **extra))
+
+    def trigger_true(self, trigger_id):
+        """Whether the template trigger with this id would render true now."""
+        (trig,) = [t for t in self.triggers if t.get('id') == trigger_id]
+        assert trig['trigger'] == 'template', trig
+        return truthy(self.render(trig['value_template']))
 
     def set(self, entity_id, state=None, **attrs):
         if state is not None:
@@ -194,14 +204,17 @@ class Automation:
     def advance(self, minutes=0, seconds=0):
         self.now += dt.timedelta(minutes=minutes, seconds=seconds)
 
-    def run(self):
+    def run(self, trigger_id=None):
         """Run the setpoint step once, as every run of the automation does.
 
+        `trigger_id` is the id of the trigger that started the run. Without
+        one, the run looks like a manual one, whose trigger has no id.
         Returns the setpoint written, or None when nothing was sent.
         """
+        trigger = {'platform': None} if trigger_id is None else {'id': trigger_id}
         for cond in self.step['if']:
             assert cond['condition'] == 'template', cond
-            if not truthy(self.render(cond['value_template'])):
+            if not truthy(self.render(cond['value_template'], trigger=trigger)):
                 return None
         (call,) = self.step['then']
         assert call['action'] == 'humidifier.set_humidity', call

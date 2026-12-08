@@ -91,7 +91,7 @@ blueprint:
         setpoint_settle_time:
           name: Small change settle time
           description: |
-            Sends a change smaller than the minimum once the target has held the same value this long, so the dehumidifier does not keep a stale setpoint indefinitely. Changes of the minimum or more are still sent straight away.
+            Sends a change smaller than the minimum once the setpoint has been out of date this long, even if the target keeps wobbling, so the dehumidifier does not keep a stale setpoint indefinitely. Changes of the minimum or more are still sent straight away.
 
             0 turns this off, so smaller changes wait until the target moves far enough.
           default:
@@ -429,10 +429,29 @@ triggers:
     entity_id: !input target_humidity_sensor
     to: null
 
-  # Target held for the settle time, so a change smaller than the minimum
-  # that was held back is sent even if nothing else runs the automation.
-  # The immediate trigger above is left alone, so larger changes are not
-  # delayed.
+  # Setpoint out of date for the settle time, so a change smaller than the
+  # minimum that was held back is sent even while the target keeps wobbling
+  # within the minimum, which would keep restarting a timer on the target's
+  # own state. The immediate trigger above is left alone, so larger changes
+  # are not delayed.
+  - trigger: template
+    value_template: |
+      {% set target = states(target_humidity_sensor)|float(none) %}
+      {% set set_to = state_attr(dehumidifier, 'humidity')|float(none) %}
+      {{ target is not none and set_to is not none and target != set_to }}
+    for: !input setpoint_settle_time
+    id: setpoint_stale
+    enabled: |
+      {{ not not target_humidity_sensor and not not timedelta(
+        days=setpoint_settle_time.days|default(0),
+        hours=setpoint_settle_time.hours|default(0),
+        minutes=setpoint_settle_time.minutes|default(0),
+        seconds=setpoint_settle_time.seconds|default(0)
+      ) }}
+
+  # Target held for the settle time. The template trigger above only fires
+  # when the setpoint goes out of date, so it misses a setpoint that was
+  # already out of date at startup or stayed so after a rejected command.
   - trigger: state
     entity_id: !input target_humidity_sensor
     to: null
@@ -578,13 +597,14 @@ actions:
   # the new target sit on different sides of the device's own reading, since
   # the device compares its reading with its setpoint to decide whether to
   # dehumidify, and a stale setpoint would make it decide the other way.
-  # Once the target has held its value for the settle time, any change is
-  # sent, so the setpoint does not stay stale. This is judged from the
-  # target's last change rather than the trigger, so any run after that
-  # point sends it, not only the settle trigger's.
+  # Any change is also sent on the run the setpoint_stale trigger starts,
+  # once the setpoint has been out of date for the settle time, or once the
+  # target has held its value for the settle time. The second is judged from
+  # the target's last change rather than a trigger, so any run after that
+  # point sends it, which covers a setpoint that was stale before a restart.
   - alias: Update setpoint
     if:
-      - alias: Target differs from setpoint by the minimum change, across the device reading or after settling, and within (deadband-adjusted while running) range of current, or turn-off-when-dry disabled
+      - alias: Target differs from setpoint by the minimum change, across the device reading, after the setpoint is stale or the target settles, and within (deadband-adjusted while running) range of current, or turn-off-when-dry disabled
         condition: template
         value_template: |
           {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
@@ -599,8 +619,9 @@ actions:
             seconds=setpoint_settle_time.seconds|default(0)
           ) %}
           {% set target_state = states[target_humidity_sensor] if target_humidity_sensor else none %}
-          {% set settled = settle.total_seconds() > 0 and target_state is not none
-             and now() - target_state.last_changed >= settle %}
+          {% set settled = trigger.id|default('') == 'setpoint_stale'
+             or (settle.total_seconds() > 0 and target_state is not none
+                 and now() - target_state.last_changed >= settle) %}
           {{
             target is not none and current is not none and set_to is not none
             and set_to != target
