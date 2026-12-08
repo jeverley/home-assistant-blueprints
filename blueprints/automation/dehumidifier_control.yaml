@@ -1,0 +1,829 @@
+blueprint:
+  name: Dehumidifier control
+  description: Controls a dehumidifier device against a humidity target, with optional ventilation and fan-speed behaviour.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/jeverley/home-assistant-blueprints/refs/heads/main/blueprints/automation/dehumidifier_control.yaml
+  input:
+    dehumidifier:
+      name: Dehumidifier
+      selector:
+        entity:
+          filter:
+            - domain: humidifier
+              device_class: dehumidifier
+
+    target_humidity_sensor:
+      name: Target humidity sensor
+      description: |
+        Optional - select a sensor that reports the dynamic humidity target.
+      default: []
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: humidity
+
+    humidity:
+      name: On/off control
+      icon: mdi:toggle-switch
+      collapsed: true
+      input:
+        turn_on_debounce:
+          name: Turn on delay
+          description: How long humidity must stay **at or above** the target before the dehumidifier turns on.
+          default:
+            minutes: 1
+          selector:
+            duration: {}
+        turn_off_below_target:
+          name: Turn off below target
+          description: |
+            Avoids redundant commands when switching off, which can be annoying on devices that beep.
+
+            When enabled, the setpoint only updates while the device should be dehumidifying, so it displays a stale target while off.
+
+            **On**: turns off once humidity drops below target.
+            **Off** (default): keeps running.
+          default: false
+          selector:
+            boolean: {}
+        deadband:
+          name: Turn off deadband
+          description: |
+            How far **below** target humidity must fall before turning off. Only applies with *Turn off below target* on.
+
+            Stops short-cycling when the reading crosses the target on rounding alone, or because the device reads drier while running. Raise it if cycling persists; 0 disables it.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 10
+              step: 1
+              unit_of_measurement: "%"
+              mode: box
+        turn_off_debounce:
+          name: Turn off delay
+          description: How long humidity must stay **below** the target before the dehumidifier turns off. Only applies with *Turn off below target* on.
+          default:
+            minutes: 5
+          selector:
+            duration: {}
+
+    setpoint:
+      name: Setpoint updates
+      icon: mdi:target
+      collapsed: true
+      input:
+        setpoint_min_change:
+          name: Minimum setpoint change
+          description: |
+            Holds back setpoint updates smaller than this, so a target that drifts by a percent or so does not send the dehumidifier a command each time. This helps cloud-connected devices, which can reject frequent commands, and devices that beep on every change.
+
+            A smaller change is still sent straight away when the old setpoint and the new target fall on different sides of the dehumidifier's own humidity reading, so it never runs or rests against a stale setpoint. 0 sends every change.
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 10
+              step: 1
+              unit_of_measurement: "%"
+              mode: box
+        setpoint_settle_time:
+          name: Small change settle time
+          description: |
+            Sends a change smaller than the minimum once the target has held the same value this long, so the dehumidifier does not keep a stale setpoint indefinitely. Changes of the minimum or more are still sent straight away.
+
+            0 turns this off, so smaller changes wait until the target moves far enough.
+          default:
+            minutes: 15
+          selector:
+            duration: {}
+
+    ventilation:
+      name: Ventilation override
+      icon: mdi:window-open
+      collapsed: true
+      input:
+        enable_ventilation:
+          name: Turn off while a door or window is open
+          description: |
+            Avoids fighting outside conditions.
+
+            **On**: the openings below apply.
+            **Off** (default): the dehumidifier runs regardless of open doors or windows.
+          default: false
+          selector:
+            boolean: {}
+        openings:
+          name: Doors and windows
+          description: |
+            Doors and windows to watch. Pick entities, or a device, area, floor, or label to select several at once.
+          default: {}
+          selector:
+            target:
+              entity:
+                - domain: binary_sensor
+                  device_class:
+                    - door
+                    - garage_door
+                    - window
+                - domain: cover
+                  device_class:
+                    - door
+                    - garage
+                    - window
+        openings_open_debounce:
+          name: Opened delay
+          description: How long a door or window must stay open before the dehumidifier turns off.
+          default:
+            minutes: 1
+          selector:
+            duration: {}
+        openings_closed_debounce:
+          name: Closed delay
+          description: How long every door and window must stay closed before it turns back on.
+          default:
+            seconds: 30
+          selector:
+            duration: {}
+        override_only_against_gradient:
+          name: Only override against the humidity gradient
+          description: |
+            The gradient is the direction moisture moves between inside and outside.
+
+            **On** (default): keeps running if a door or window is open but outside air is drier than inside, since the gradient is already carrying moisture out. **Needs both absolute humidity sensors below to be configured.**
+            **Off**: holds off whenever an opening is open, regardless of which way the gradient runs.
+          default: true
+          selector:
+            boolean: {}
+        inside_absolute_humidity_sensor:
+          name: Inside absolute humidity sensor
+          description: Measured in **g/m³**.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: absolute_humidity
+        outside_absolute_humidity_sensor:
+          name: Outside absolute humidity sensor
+          description: Measured in **g/m³**.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: absolute_humidity
+
+    occupancy:
+      name: Occupancy fan speed
+      icon: mdi:motion-sensor
+      collapsed: true
+      input:
+        enable_occupancy:
+          name: Reduce fan speed while the area is occupied
+          description: |
+            Quiet hours takes priority if both are active at once.
+
+            **On**: the sensor below applies.
+            **Off** (default): fan speed is driven by quiet hours alone.
+          default: false
+          selector:
+            boolean: {}
+        occupancy_sensor:
+          name: Occupancy sensor
+          description: Sensor for whether the area is occupied, a `light` entity can also be used as an occupancy proxy.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class:
+                    - occupancy
+                    - presence
+                - domain: light
+        occupied_debounce:
+          name: Occupied delay
+          description: How long the area must show as occupied before the fan switches to the **lower** speed.
+          default:
+            minutes: 5
+          selector:
+            duration: {}
+        unoccupied_debounce:
+          name: Unoccupied delay
+          description: How long the area must show as unoccupied before the fan returns to **normal** speed.
+          default:
+            seconds: 10
+          selector:
+            duration: {}
+        occupancy_speed:
+          name: Occupied fan speed
+          description: |
+            Mapped to the closest speed step the fan supports.
+            **Without a fan configured, turns the dehumidifier off while the area is occupied instead.**
+          default: low
+          selector:
+            select:
+              options:
+                - label: Low
+                  value: low
+                - label: Medium
+                  value: medium
+              mode: dropdown
+
+    quiet_hours:
+      name: Quiet hours fan speed
+      icon: mdi:weather-night
+      collapsed: true
+      input:
+        enable_quiet_hours:
+          name: Reduce fan speed during quiet hours
+          description: |
+            Takes priority over occupancy if both are active at once.
+
+            **On**: the schedule or times below apply.
+            **Off** (default): fan speed is driven by occupancy alone.
+          default: false
+          selector:
+            boolean: {}
+        quiet_hours_schedule:
+          name: Quiet hours schedule
+          description: |
+            A `schedule` entity for the quiet window, or any `on`/`off` entity such as a template `binary_sensor` or `input_boolean`. Takes precedence over the times below when configured.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - schedule
+                    - binary_sensor
+                    - input_boolean
+        quiet_hours_start:
+          name: Quiet hours start
+          description: |
+            Time the fan switches to the **lower** speed. Ignored if a schedule is configured above.
+          default: "20:00:00"
+          selector:
+            time: {}
+        quiet_hours_end:
+          name: Quiet hours end
+          description: |
+            Time the fan returns to **normal** speed. Ignored if a schedule is configured above.
+          default: "01:00:00"
+          selector:
+            time: {}
+        quiet_hours_speed:
+          name: Quiet hours fan speed
+          description: |
+            Mapped to the closest speed step the fan supports.
+            **Without a fan configured, turns the dehumidifier off during quiet hours instead.**
+          default: low
+          selector:
+            select:
+              options:
+                - label: Low
+                  value: low
+                - label: Medium
+                  value: medium
+              mode: dropdown
+
+    advanced:
+      name: Advanced
+      icon: mdi:cog
+      collapsed: true
+      input:
+        recheck_interval:
+          name: Recheck interval
+          description: |
+            Fallback duration for rechecking whether the dehumidifier should be on.
+          default:
+            hours: 6
+            minutes: 0
+            seconds: 0
+          selector:
+            duration: {}
+        current_humidity_sensor:
+          name: Current humidity sensor
+          description: |
+            Replaces the humidity reading used for on/off decisions, in place of the dehumidifier's own sensor.
+
+            Its onboard sensor reads drier while the compressor is running, which can make the reading cross the target as a side effect of switching. An independent humidity sensor removes that feedback.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: humidity
+        fan:
+          name: Dehumidifier fan
+          description: |
+            Auto-discovered from the dehumidifier's device if left blank. Set this only if the wrong entity is picked, or the fan is on a different device.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: fan
+
+trigger_variables:
+  dehumidifier: !input dehumidifier
+  target_humidity_sensor: !input target_humidity_sensor
+  current_humidity_sensor: !input current_humidity_sensor
+  deadband: !input deadband
+  setpoint_min_change: !input setpoint_min_change
+  setpoint_settle_time: !input setpoint_settle_time
+  quiet_hours_schedule: !input quiet_hours_schedule
+  enable_quiet_hours: !input enable_quiet_hours
+  recheck_interval: !input recheck_interval
+  turn_off_below_target: !input turn_off_below_target
+  occupancy_sensor: !input occupancy_sensor
+  enable_occupancy: !input enable_occupancy
+  inside_absolute_humidity_sensor: !input inside_absolute_humidity_sensor
+  outside_absolute_humidity_sensor: !input outside_absolute_humidity_sensor
+  override_only_against_gradient: !input override_only_against_gradient
+  openings: !input openings
+  enable_ventilation: !input enable_ventilation
+  quiet_hours_start: !input quiet_hours_start
+  quiet_hours_end: !input quiet_hours_end
+  occupancy_speed: !input occupancy_speed
+  quiet_hours_speed: !input quiet_hours_speed
+  fan_override: !input fan
+
+triggers:
+  # Current humidity relative to target, held for the debounce duration.
+  # Template triggers re-render on any referenced entity change, so these
+  # also pick up target moves, which a numeric_state threshold entity does not.
+  #
+  # Only the turn-off template guards on device state. Guarding the turn-on
+  # template on the device being off would make a manual off transition it
+  # false->true, firing a turn-on one debounce later - undoing the manual
+  # off almost immediately.
+  - trigger: template
+    value_template: |
+      {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
+      {% set current = (states(current_humidity_sensor) if current_humidity_sensor else state_attr(dehumidifier, 'current_humidity'))|float(none) %}
+      {{ target is not none and current is not none
+         and current < target - deadband|float(0)
+         and is_state(dehumidifier, 'on') }}
+    for: !input turn_off_debounce
+    id: turn_off
+    enabled: "{{ not not turn_off_below_target }}"
+  - trigger: template
+    value_template: |
+      {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
+      {% set current = (states(current_humidity_sensor) if current_humidity_sensor else state_attr(dehumidifier, 'current_humidity'))|float(none) %}
+      {{ target is not none and current is not none
+         and target <= current }}
+    for: !input turn_on_debounce
+    id: turn_on
+
+  # Openings opening or closing, debounced. `first` fires once when the
+  # first one opens rather than once per door; `all` fires once they are
+  # all shut. Both behaviours apply per domain, so `door.closed` fires when
+  # every door is shut even if a window is still open - the branches below
+  # re-check live state via openings_open, so that is safe.
+  - trigger: door.opened
+    target: !input openings
+    options:
+      behavior: first
+      for: !input openings_open_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+  - trigger: door.closed
+    target: !input openings
+    options:
+      behavior: all
+      for: !input openings_closed_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+  - trigger: garage_door.opened
+    target: !input openings
+    options:
+      behavior: first
+      for: !input openings_open_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+  - trigger: garage_door.closed
+    target: !input openings
+    options:
+      behavior: all
+      for: !input openings_closed_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+  - trigger: window.opened
+    target: !input openings
+    options:
+      behavior: first
+      for: !input openings_open_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+  - trigger: window.closed
+    target: !input openings
+    options:
+      behavior: all
+      for: !input openings_closed_debounce
+    id: openings_state
+    enabled: "{{ not not enable_ventilation }}"
+
+  # Target sensor value change
+  - trigger: state
+    entity_id: !input target_humidity_sensor
+    to: null
+
+  # Target held for the settle time, so a change smaller than the minimum
+  # that was held back is sent even if nothing else runs the automation.
+  # The immediate trigger above is left alone, so larger changes are not
+  # delayed.
+  - trigger: state
+    entity_id: !input target_humidity_sensor
+    to: null
+    for: !input setpoint_settle_time
+    id: target_settled
+    enabled: |
+      {{ not not target_humidity_sensor and not not timedelta(
+        days=setpoint_settle_time.days|default(0),
+        hours=setpoint_settle_time.hours|default(0),
+        minutes=setpoint_settle_time.minutes|default(0),
+        seconds=setpoint_settle_time.seconds|default(0)
+      ) }}
+
+  # Watchdog - device off for recheck_interval with nothing else having
+  # resumed it, whatever the reason it stopped
+  - trigger: state
+    entity_id: !input dehumidifier
+    to:
+      - "off"
+    for: !input recheck_interval
+    id: recheck_interval
+    enabled: |
+      {{ not not timedelta(
+        days=recheck_interval.days|default(0),
+        hours=recheck_interval.hours|default(0),
+        minutes=recheck_interval.minutes|default(0),
+        seconds=recheck_interval.seconds|default(0)
+      ) }}
+
+  # HA start and automation reload - template triggers need a false->true
+  # transition, so an already-true state at startup would otherwise be missed
+  - trigger: homeassistant
+    event: start
+    id: startup
+  - trigger: event
+    event_type: automation_reloaded
+    id: startup
+
+  # Fan speed schedule times and occupancy changes. The four quiet hours
+  # triggers are disabled if quiet hours are off, and the two occupancy
+  # triggers if occupancy is off. The two fixed-time triggers are also
+  # disabled when a schedule entity is configured, since it takes
+  # precedence and the fixed times are then unused.
+  - trigger: time
+    at: !input quiet_hours_start
+    id: quiet_hours_start
+    enabled: "{{ not not enable_quiet_hours and not quiet_hours_schedule }}"
+  - trigger: time
+    at: !input quiet_hours_end
+    id: quiet_hours_end
+    enabled: "{{ not not enable_quiet_hours and not quiet_hours_schedule }}"
+  - trigger: state
+    entity_id: !input quiet_hours_schedule
+    to:
+      - "on"
+    id: quiet_hours_start
+    enabled: "{{ not not enable_quiet_hours }}"
+  - trigger: state
+    entity_id: !input quiet_hours_schedule
+    to:
+      - "off"
+    id: quiet_hours_end
+    enabled: "{{ not not enable_quiet_hours }}"
+  - trigger: state
+    entity_id: !input occupancy_sensor
+    to:
+      - "on"
+    for: !input occupied_debounce
+    id: occupancy_on
+    enabled: "{{ not not enable_occupancy }}"
+  - trigger: state
+    entity_id: !input occupancy_sensor
+    to:
+      - "off"
+    for: !input unoccupied_debounce
+    id: occupancy_off
+    enabled: "{{ not not enable_occupancy }}"
+
+# Recomputed every run; depends on now() and/or live entity/registry state.
+variables:
+  fan: |
+    {% if fan_override %}
+      {{ fan_override }}
+    {% else %}
+      {% set dev = device_id(dehumidifier) %}
+      {% set fans = device_entities(dev) | select('contains', 'fan.') | list if dev else [] %}
+      {{ fans[0] if fans else '' }}
+    {% endif %}
+  quiet_hours_active: |
+    {% if not enable_quiet_hours %}
+      {{ false }}
+    {% elif quiet_hours_schedule %}
+      {{ is_state(quiet_hours_schedule, 'on') }}
+    {% else %}
+      {% set start = strptime(quiet_hours_start, '%H:%M:%S').time() %}
+      {% set end = strptime(quiet_hours_end, '%H:%M:%S').time() %}
+      {% set current = now().time() %}
+      {{ (start <= current < end) if start <= end else (current >= start or current < end) }}
+    {% endif %}
+  fan_percentage_step: |
+    {{ state_attr(fan, 'percentage_step') or 1 }}
+  occupancy_target_percentage: |
+    {% set desired = {'low': 33, 'medium': 66}[occupancy_speed] %}
+    {% set stepped = ((desired / fan_percentage_step) | round(0)) * fan_percentage_step %}
+    {{ min(stepped | round | int, 100) }}
+  quiet_hours_target_percentage: |
+    {% set desired = {'low': 33, 'medium': 66}[quiet_hours_speed] %}
+    {% set stepped = ((desired / fan_percentage_step) | round(0)) * fan_percentage_step %}
+    {{ min(stepped | round | int, 100) }}
+
+conditions: []
+
+actions:
+  - alias: Evaluate openings
+    if:
+      - alias: Ventilation override enabled and openings configured
+        condition: template
+        value_template: "{{ not not enable_ventilation and not not openings }}"
+      - alias: An opening is open
+        or:
+          - condition: door.is_open
+            target: !input openings
+            options:
+              behavior: any
+          - condition: garage_door.is_open
+            target: !input openings
+            options:
+              behavior: any
+          - condition: window.is_open
+            target: !input openings
+            options:
+              behavior: any
+    then:
+      - variables:
+          openings_open: true
+    else:
+      - variables:
+          openings_open: false
+
+  # Every run reaches this step, whatever triggered it, so the minimum change
+  # is checked here rather than by debouncing the target sensor's trigger.
+  # A change smaller than the minimum is still sent when the old setpoint and
+  # the new target sit on different sides of the device's own reading, since
+  # the device compares its reading with its setpoint to decide whether to
+  # dehumidify, and a stale setpoint would make it decide the other way.
+  # Once the target has held its value for the settle time, any change is
+  # sent, so the setpoint does not stay stale. This is judged from the
+  # target's last change rather than the trigger, so any run after that
+  # point sends it, not only the settle trigger's.
+  - alias: Update setpoint
+    if:
+      - alias: Target differs from setpoint by the minimum change, across the device reading or after settling, and within (deadband-adjusted while running) range of current, or turn-off-when-dry disabled
+        condition: template
+        value_template: |
+          {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
+          {% set current = (states(current_humidity_sensor) if current_humidity_sensor else state_attr(dehumidifier, 'current_humidity'))|float(none) %}
+          {% set set_to = state_attr(dehumidifier, 'humidity')|float(none) %}
+          {% set device_current = state_attr(dehumidifier, 'current_humidity')|float(current) %}
+          {% set effective_deadband = deadband|float(0) if is_state(dehumidifier, 'on') else 0 %}
+          {% set settle = timedelta(
+            days=setpoint_settle_time.days|default(0),
+            hours=setpoint_settle_time.hours|default(0),
+            minutes=setpoint_settle_time.minutes|default(0),
+            seconds=setpoint_settle_time.seconds|default(0)
+          ) %}
+          {% set target_state = states[target_humidity_sensor] if target_humidity_sensor else none %}
+          {% set settled = settle.total_seconds() > 0 and target_state is not none
+             and now() - target_state.last_changed >= settle %}
+          {{
+            target is not none and current is not none and set_to is not none
+            and set_to != target
+            and (target - effective_deadband <= current or not turn_off_below_target)
+            and (
+              (target - set_to)|abs >= setpoint_min_change|float(0)
+              or (target <= device_current) != (set_to <= device_current)
+              or settled
+            )
+          }}
+    then:
+      - action: humidifier.set_humidity
+        target:
+          entity_id: !input dehumidifier
+        data:
+          humidity: "{{ states(target_humidity_sensor)|float }}"
+
+  - alias: On/off control
+    choose:
+      # Off when: device on AND (turn_off_below_target AND (turn_off trigger OR
+      # startup with current below target minus deadband), OR
+      # openings_state/startup with an opening open and (the gradient toggle
+      # is off, or outside absolute humidity is above inside), OR no fan
+      # configured AND entering quiet hours or area occupied)
+      - alias: Turn off
+        conditions:
+          - condition: state
+            entity_id: !input dehumidifier
+            state: "on"
+          - or:
+              - condition: trigger
+                id: turn_off
+              - alias: Startup with current humidity below target
+                and:
+                  - condition: trigger
+                    id: startup
+                  - alias: Turn off below target enabled
+                    condition: template
+                    value_template: "{{ not not turn_off_below_target }}"
+                  - alias: Current below target minus deadband
+                    condition: template
+                    value_template: |
+                      {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
+                      {% set current = (states(current_humidity_sensor) if current_humidity_sensor else state_attr(dehumidifier, 'current_humidity'))|float(none) %}
+                      {{ target is not none and current is not none and current < target - deadband|float(0) }}
+              - alias: Opening open and (toggle off, or inside absolute humidity below outside)
+                and:
+                  - condition: trigger
+                    id:
+                      - openings_state
+                      - startup
+                  - alias: An opening is open
+                    condition: template
+                    value_template: "{{ openings_open }}"
+                  - alias: Gradient toggle off, or inside absolute humidity below outside
+                    condition: template
+                    value_template: |
+                      {% set inside = states(inside_absolute_humidity_sensor)|float(none) %}
+                      {% set outside = states(outside_absolute_humidity_sensor)|float(none) %}
+                      {{ not override_only_against_gradient
+                         or (inside is not none and outside is not none and inside < outside) }}
+              - alias: No fan configured, entering quiet hours or area occupied
+                and:
+                  - condition: trigger
+                    id:
+                      - quiet_hours_start
+                      - occupancy_on
+                      - startup
+                  - alias: No fan for speed control
+                    condition: template
+                    value_template: "{{ not fan }}"
+                  - or:
+                      - alias: Quiet hours active
+                        condition: template
+                        value_template: "{{ quiet_hours_active }}"
+                      - alias: Occupancy active
+                        and:
+                          - alias: Occupancy enabled and configured
+                            condition: template
+                            value_template: "{{ not not enable_occupancy and not not occupancy_sensor }}"
+                          - condition: state
+                            entity_id: !input occupancy_sensor
+                            state: "on"
+                            for: !input occupied_debounce
+        sequence:
+          - action: humidifier.turn_off
+            target:
+              entity_id: !input dehumidifier
+          - wait_template: "{{ is_state(dehumidifier, 'off') }}"
+            timeout:
+              seconds: 10
+            continue_on_timeout: true
+
+      # On when: device off AND a debounced turn-on trigger fired AND no
+      # opening open in the unfavourable direction (inside below outside)
+      # AND target <= current. The target sensor derives from outside
+      # absolute humidity, so no separate outside comparison here beyond
+      # the opening check.
+      - alias: Turn on
+        conditions:
+          - condition: state
+            entity_id: !input dehumidifier
+            state: "off"
+          - condition: trigger
+            id:
+              - turn_on
+              - openings_state
+              - recheck_interval
+              - startup
+              - quiet_hours_end
+              - occupancy_off
+          - alias: No opening open in the unfavourable direction
+            condition: template
+            value_template: |
+              {% set inside = states(inside_absolute_humidity_sensor)|float(none) %}
+              {% set outside = states(outside_absolute_humidity_sensor)|float(none) %}
+              {% set unfavourable = override_only_against_gradient
+                 and inside is not none and outside is not none and inside < outside %}
+              {{ not (openings_open and unfavourable) }}
+          - alias: Not held off by a fan-less quiet period
+            or:
+              - alias: Fan configured for speed control
+                condition: template
+                value_template: "{{ not not fan }}"
+              - alias: Outside quiet hours and area not occupied
+                and:
+                  - alias: Quiet hours not active
+                    condition: template
+                    value_template: "{{ not quiet_hours_active }}"
+                  - alias: Occupancy disabled, not configured, or off
+                    or:
+                      - alias: Occupancy disabled or not configured
+                        condition: template
+                        value_template: "{{ not enable_occupancy or not occupancy_sensor }}"
+                      - condition: state
+                        entity_id: !input occupancy_sensor
+                        state: "off"
+                        for: !input unoccupied_debounce
+          - alias: Target at or below current humidity
+            condition: template
+            value_template: |
+              {% set target = (states(target_humidity_sensor) if target_humidity_sensor else state_attr(dehumidifier, 'humidity'))|float(none) %}
+              {% set current = (states(current_humidity_sensor) if current_humidity_sensor else state_attr(dehumidifier, 'current_humidity'))|float(none) %}
+              {{ target is not none and current is not none and target <= current }}
+        sequence:
+          - action: humidifier.turn_on
+            target:
+              entity_id: !input dehumidifier
+          - wait_template: "{{ is_state(dehumidifier, 'on') }}"
+            timeout:
+              seconds: 10
+            continue_on_timeout: true
+
+  - alias: Set fan speed
+    if:
+      - alias: Fan configured for speed control
+        condition: template
+        value_template: "{{ not not fan }}"
+      - condition: state
+        entity_id: !input dehumidifier
+        state: "on"
+    then:
+      - choose:
+          - alias: Quiet hours (priority over occupancy)
+            conditions:
+              - alias: Quiet hours active
+                condition: template
+                value_template: "{{ quiet_hours_active }}"
+              - alias: Fan not already at the quiet hours speed
+                condition: template
+                value_template: "{{ state_attr(fan, 'percentage')|int(none) != quiet_hours_target_percentage }}"
+            sequence:
+              - action: fan.set_percentage
+                target:
+                  entity_id: "{{ fan }}"
+                data:
+                  percentage: "{{ quiet_hours_target_percentage }}"
+          - alias: Occupancy
+            conditions:
+              - alias: Quiet hours not active
+                condition: template
+                value_template: "{{ not quiet_hours_active }}"
+              - alias: Occupancy configured and on
+                and:
+                  - alias: Occupancy enabled and configured
+                    condition: template
+                    value_template: "{{ not not enable_occupancy and not not occupancy_sensor }}"
+                  - condition: state
+                    entity_id: !input occupancy_sensor
+                    state: "on"
+                    for: !input occupied_debounce
+              - alias: Fan not already at the occupancy speed
+                condition: template
+                value_template: "{{ state_attr(fan, 'percentage')|int(none) != occupancy_target_percentage }}"
+            sequence:
+              - action: fan.set_percentage
+                target:
+                  entity_id: "{{ fan }}"
+                data:
+                  percentage: "{{ occupancy_target_percentage }}"
+          - alias: Normal
+            conditions:
+              - alias: Quiet hours not active
+                condition: template
+                value_template: "{{ not quiet_hours_active }}"
+              - alias: Occupancy not configured or off
+                or:
+                  - alias: Occupancy disabled or not configured
+                    condition: template
+                    value_template: "{{ not enable_occupancy or not occupancy_sensor }}"
+                  - condition: state
+                    entity_id: !input occupancy_sensor
+                    state: "off"
+                    for: !input unoccupied_debounce
+              - alias: Fan not already at full speed
+                condition: template
+                value_template: "{{ state_attr(fan, 'percentage')|int(none) != 100 }}"
+            sequence:
+              - action: fan.set_percentage
+                target:
+                  entity_id: "{{ fan }}"
+                data:
+                  percentage: 100
+
+mode: queued
+max: 10

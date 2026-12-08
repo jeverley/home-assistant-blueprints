@@ -187,3 +187,19 @@ Runs your own actions when an IKEA remote's buttons are pressed, double pressed,
 - More quick presses after a double press are left unhandled, so three or more quick presses run the double press action once. Pause for the double press delay before pressing again.
 
 Tests: [`tests/ikea_controls`](tests/ikea_controls/README.md).
+
+## Dehumidifier control
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fjeverley%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdehumidifier_control.yaml)
+
+File: [`blueprints/automation/dehumidifier_control.yaml`](blueprints/automation/dehumidifier_control.yaml).
+
+Controls a dehumidifier against a humidity target, which can come from a sensor that works out a changing target.
+
+- **Setpoint:** sends the target to the dehumidifier as its setpoint. A change smaller than the **Minimum setpoint change** (2% by default) is held back, so a target that drifts by a percent or so does not send a command each time, which helps cloud-connected devices that can reject frequent commands and devices that beep on every change. A smaller change is still sent when the old setpoint and the new target fall on different sides of the dehumidifier's own reading, since the device compares the two to decide whether to dehumidify. Once the target has held the same value for the **Small change settle time** (15 minutes by default), any held-back change is sent, so the setpoint never stays stale for long. With **Turn off below target** on, the setpoint is not updated while the room is drier than the target minus the deadband.
+- **On and off:** turns the dehumidifier on once humidity has stayed at or above the target for the **Turn on delay**, and optionally off once it has stayed below the target minus the **Turn off deadband** for the **Turn off delay**. A **Current humidity sensor** can replace the dehumidifier's own reading, which reads drier while the compressor runs.
+- **Doors and windows:** optionally turns it off while a door or window is open, or only when the outside air is wetter than inside, using inside and outside absolute humidity sensors.
+- **Fan speed:** optionally lowers the fan speed during quiet hours or while the area is occupied. Without a fan, it turns the dehumidifier off at those times instead.
+- **Recheck:** a fallback that rechecks whether it should be on once it has been off for the **Recheck interval**.
+
+Tests: [`tests/dehumidifier_control`](tests/dehumidifier_control/README.md).
