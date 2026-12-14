@@ -152,7 +152,7 @@ class World:
         values.update(inputs)
         self.inputs = values
         self.entities = entities
-        self.triggers = resolve(self.bp['triggers'], values)
+        self.trigger_variables = resolve(self.bp.get('trigger_variables') or {}, values)
         self.variables = resolve(self.bp['variables'], values)
         self.actions = resolve(self.bp['actions'], values)
         self.mode = self.bp['mode']
@@ -173,6 +173,7 @@ class World:
             states=lambda e: self.states[e]['state'],
             state_attr=lambda e, name: self.states[e]['attributes'].get(name),
         )
+        self.triggers, self.setup_errors = self._set_up_triggers(resolve(self.bp['triggers'], values))
         self.now = 0
         self.states = {e: {'entity_id': e, 'state': 'unknown', 'attributes': {'event_type': None}}
                        for e in entities}
@@ -186,6 +187,26 @@ class World:
         self._tokens = {}       # run id -> the token of the wake it is waiting for
         self._waits = {}        # run id -> the rendered triggers of its wait_for_trigger
         self._holds = {}        # (trigger index, entity) -> hold session id
+
+    def _set_up_triggers(self, triggers):
+        """The triggers Home Assistant attaches, and the errors it logs.
+
+        A trigger's enabled template is rendered once, with only the trigger
+        variables. Home Assistant logs an error for an enabled trigger with no
+        entities and leaves it out, but still attaches the rest.
+        """
+        variables = {}
+        for key, value in self.trigger_variables.items():
+            variables[key] = self.render(value, variables)
+        attached, errors = [], []
+        for trig in triggers:
+            if self.render(trig.get('enabled', True), variables) is False:
+                continue
+            if not trig['target']['entity_id']:
+                errors.append(trig['id'])
+                continue
+            attached.append(trig)
+        return attached, errors
 
     # --- Gestures ---------------------------------------------------------
 

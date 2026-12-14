@@ -351,47 +351,64 @@ mode: parallel
 max: 50
 max_exceeded: silent
 
+# Home Assistant logs an error for a trigger with no entities, so the
+# triggers of a button with none picked are switched off. The inputs are
+# repeated here because a trigger's enabled template can only read these.
+trigger_variables:
+  on_buttons: !input on_buttons
+  off_buttons: !input off_buttons
+  left_buttons: !input left_buttons
+  right_buttons: !input right_buttons
+
 triggers:
   # Trigger ids are "<button>_<gesture>", which the variables below split.
   - trigger: button.pressed
     target:
       entity_id: !input on_buttons
+    enabled: "{{ not not on_buttons }}"
     id: on_press
   - trigger: button.pressed
     target:
       entity_id: !input off_buttons
+    enabled: "{{ not not off_buttons }}"
     id: off_press
   - trigger: button.pressed
     target:
       entity_id: !input left_buttons
+    enabled: "{{ not not left_buttons }}"
     id: left_press
   - trigger: button.pressed
     target:
       entity_id: !input right_buttons
+    enabled: "{{ not not right_buttons }}"
     id: right_press
 
   # Only fires for remotes that report double presses themselves, like SOMRIG.
   - trigger: button.pressed
     target:
       entity_id: !input on_buttons
+    enabled: "{{ not not on_buttons }}"
     options:
       press_count: 2
     id: on_double
   - trigger: button.pressed
     target:
       entity_id: !input off_buttons
+    enabled: "{{ not not off_buttons }}"
     options:
       press_count: 2
     id: off_double
   - trigger: button.pressed
     target:
       entity_id: !input left_buttons
+    enabled: "{{ not not left_buttons }}"
     options:
       press_count: 2
     id: left_double
   - trigger: button.pressed
     target:
       entity_id: !input right_buttons
+    enabled: "{{ not not right_buttons }}"
     options:
       press_count: 2
     id: right_double
@@ -399,6 +416,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input on_buttons
+    enabled: "{{ not not on_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_delay
@@ -406,6 +424,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input off_buttons
+    enabled: "{{ not not off_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_delay
@@ -413,6 +432,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input left_buttons
+    enabled: "{{ not not left_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_left_right_delay
@@ -420,6 +440,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input right_buttons
+    enabled: "{{ not not right_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_left_right_delay
@@ -428,18 +449,22 @@ triggers:
   - trigger: button.hold_ended
     target:
       entity_id: !input on_buttons
+    enabled: "{{ not not on_buttons }}"
     id: on_release
   - trigger: button.hold_ended
     target:
       entity_id: !input off_buttons
+    enabled: "{{ not not off_buttons }}"
     id: off_release
   - trigger: button.hold_ended
     target:
       entity_id: !input left_buttons
+    enabled: "{{ not not left_buttons }}"
     id: left_release
   - trigger: button.hold_ended
     target:
       entity_id: !input right_buttons
+    enabled: "{{ not not right_buttons }}"
     id: right_release
 
 variables:
