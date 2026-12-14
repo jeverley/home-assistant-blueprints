@@ -43,6 +43,10 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   - A run that takes a while to get going after its trigger, as when Home
     Assistant is busy, so the next event can arrive before the run's first
     step.
+  - Trigger variables and each trigger's `enabled` template, rendered once
+    when the automation is set up. Home Assistant logs an error for an
+    enabled trigger with no entities and leaves it out, which the simulator
+    keeps in `setup_errors`.
   - Parallel mode, where every trigger starts its own run up to the
     blueprint's `max`, and restart mode, for testing older versions. When a
     run's delay or wait ends on the same millisecond as an event, the run goes
@@ -71,11 +75,12 @@ simulator never passes silently. The runner exits with 1 if any test failed.
   30 second limit, presses on other buttons during a hold, slow hold actions
   piling up runs, and a hold straight after a press or partway through a
   burst.
-- `test_remotes.py`: several remotes in one automation, and presses on
-  different buttons while a single press waits out its double press delay.
+- `test_remotes.py`: several remotes in one automation, presses on
+  different buttons while a single press waits out its double press delay,
+  and buttons left empty, which must set up without errors.
 - `test_structure.py`: every button and gesture has one trigger and one action
-  option, every input is declared and used, and every input has a name,
-  description and default.
+  option, every trigger is switched off by its own button's list, every input
+  is declared and used, and every input has a name, description and default.
 
 ## How the remotes report presses
 

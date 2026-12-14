@@ -69,3 +69,25 @@ def test_a_press_after_the_delay_leaves_the_earlier_press_alone():
     w.press(button('office', 'left'), 1600)
     w.run()
     assert w.timeline() == [(1500, 'on press'), (1600, 'left press')]
+
+
+# Home Assistant logs an error for each trigger with no entities, so the
+# triggers of a button with none picked must be switched off.
+
+def test_buttons_left_empty_set_up_without_errors():
+    w = setup(left_buttons=[], right_buttons=[])
+    assert w.setup_errors == []
+    assert not any(t['id'].startswith(('left_', 'right_')) for t in w.triggers)
+
+
+def test_buttons_still_work_when_others_are_left_empty():
+    w = setup(left_buttons=[], right_buttons=[], on_double_press_exposed=True,
+              helper_double_press_delay=500)
+    w.press(button('office', 'on'), 1000)
+    w.press(button('office', 'on'), 1200)
+    w.press(button('office', 'off'), 3000)
+    w.hold(button('office', 'off'), 5000, 200)
+    w.press(button('office', 'left'), 7000)
+    w.run()
+    assert w.names() == ['on double', 'off press', 'off hold', 'off release']
+    assert len(w.triggers) == 8
