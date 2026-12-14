@@ -36,7 +36,7 @@ def test_triggers_are_switched_off_by_their_own_button():
     assert bp['trigger_variables'] == {f'{b}_buttons': f'{b}_buttons' for b in BUTTONS}
     for t in bp['triggers']:
         b = t['id'].split('_')[0]
-        assert t['enabled'] == f'{{{{ {b}_buttons | count > 0 }}}}', t['id']
+        assert t['enabled'] == f'{{{{ not not {b}_buttons }}}}', t['id']
 
 
 def test_every_input_used_is_declared_and_every_declared_input_is_used():

@@ -365,50 +365,50 @@ triggers:
   - trigger: button.pressed
     target:
       entity_id: !input on_buttons
-    enabled: "{{ on_buttons | count > 0 }}"
+    enabled: "{{ not not on_buttons }}"
     id: on_press
   - trigger: button.pressed
     target:
       entity_id: !input off_buttons
-    enabled: "{{ off_buttons | count > 0 }}"
+    enabled: "{{ not not off_buttons }}"
     id: off_press
   - trigger: button.pressed
     target:
       entity_id: !input left_buttons
-    enabled: "{{ left_buttons | count > 0 }}"
+    enabled: "{{ not not left_buttons }}"
     id: left_press
   - trigger: button.pressed
     target:
       entity_id: !input right_buttons
-    enabled: "{{ right_buttons | count > 0 }}"
+    enabled: "{{ not not right_buttons }}"
     id: right_press
 
   # Only fires for remotes that report double presses themselves, like SOMRIG.
   - trigger: button.pressed
     target:
       entity_id: !input on_buttons
-    enabled: "{{ on_buttons | count > 0 }}"
+    enabled: "{{ not not on_buttons }}"
     options:
       press_count: 2
     id: on_double
   - trigger: button.pressed
     target:
       entity_id: !input off_buttons
-    enabled: "{{ off_buttons | count > 0 }}"
+    enabled: "{{ not not off_buttons }}"
     options:
       press_count: 2
     id: off_double
   - trigger: button.pressed
     target:
       entity_id: !input left_buttons
-    enabled: "{{ left_buttons | count > 0 }}"
+    enabled: "{{ not not left_buttons }}"
     options:
       press_count: 2
     id: left_double
   - trigger: button.pressed
     target:
       entity_id: !input right_buttons
-    enabled: "{{ right_buttons | count > 0 }}"
+    enabled: "{{ not not right_buttons }}"
     options:
       press_count: 2
     id: right_double
@@ -416,7 +416,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input on_buttons
-    enabled: "{{ on_buttons | count > 0 }}"
+    enabled: "{{ not not on_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_delay
@@ -424,7 +424,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input off_buttons
-    enabled: "{{ off_buttons | count > 0 }}"
+    enabled: "{{ not not off_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_delay
@@ -432,7 +432,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input left_buttons
-    enabled: "{{ left_buttons | count > 0 }}"
+    enabled: "{{ not not left_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_left_right_delay
@@ -440,7 +440,7 @@ triggers:
   - trigger: button.held
     target:
       entity_id: !input right_buttons
-    enabled: "{{ right_buttons | count > 0 }}"
+    enabled: "{{ not not right_buttons }}"
     options:
       interval:
         milliseconds: !input helper_hold_left_right_delay
@@ -449,22 +449,22 @@ triggers:
   - trigger: button.hold_ended
     target:
       entity_id: !input on_buttons
-    enabled: "{{ on_buttons | count > 0 }}"
+    enabled: "{{ not not on_buttons }}"
     id: on_release
   - trigger: button.hold_ended
     target:
       entity_id: !input off_buttons
-    enabled: "{{ off_buttons | count > 0 }}"
+    enabled: "{{ not not off_buttons }}"
     id: off_release
   - trigger: button.hold_ended
     target:
       entity_id: !input left_buttons
-    enabled: "{{ left_buttons | count > 0 }}"
+    enabled: "{{ not not left_buttons }}"
     id: left_release
   - trigger: button.hold_ended
     target:
       entity_id: !input right_buttons
-    enabled: "{{ right_buttons | count > 0 }}"
+    enabled: "{{ not not right_buttons }}"
     id: right_release
 
 variables:
